@@ -1,0 +1,45 @@
+name: Production status
+
+# Read-only snapshot of production data health: accounts, integrations, counts, latest observations, worker jobs.
+on:
+  workflow_dispatch:
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Query
+        run: |
+          ssh prod "cd /opt/saif && docker compose exec -T db psql -U saif -d saif -P pager=off" <<'SQL' | tee status.txt
+          \echo '== accounts and integrations'
+          SELECT a.platform, a.handle, i.provider, i.status, i.last_sync_at, left(i.last_error, 120) AS last_error,
+                 (SELECT count(*) FROM publications p WHERE p.social_account_id=a.id) AS posts,
+                 (SELECT max(observed_at) FROM metric_observations o WHERE o.social_account_id=a.id) AS last_observation
+          FROM social_accounts a LEFT JOIN platform_integrations i ON i.social_account_id=a.id ORDER BY 1, 3;
+          \echo '== observations by platform/source/quality'
+          SELECT platform, source, quality, count(*), max(observed_at) FROM metric_observations GROUP BY 1,2,3 ORDER BY 1,2,3;
+          \echo '== thumbnails'
+          SELECT platform, count(*) AS posts, count(thumbnail_url) AS with_thumbnail FROM publications GROUP BY 1;
+          \echo '== worker jobs (latest per job)'
+          SELECT DISTINCT ON (context->>'job') context->>'job' AS job, created_at, message, left(context->>'error', 160) AS error
+          FROM system_logs WHERE service='worker' AND context ? 'job' ORDER BY context->>'job', created_at DESC;
+          \echo '== quota'
+          SELECT * FROM api_quota_ledger ORDER BY window_start DESC LIMIT 10;
+          \echo '== backups'
+          SQL
+          ssh prod "ls -la /opt/saif/backups | tail -5" | tee -a status.txt
+      - name: Summary
+        if: always()
+        run: |
+          { echo '## Production status'; echo '```'; cat status.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
