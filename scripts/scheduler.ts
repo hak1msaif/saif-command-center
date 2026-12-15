@@ -99,7 +99,7 @@ const JOBS: Job[] = [
   // Every upload + daily Analytics for every video, incremental (final days already stored are not re-fetched).
   { name: "youtube", everyMin: 6 * 60, lockId: 7301, provider: "youtube_data", run: youtube(1000, 1000) },
   // Stored thumbnail copies (platform CDN links expire). Newest first, up to 300 per run.
-  { name: "thumbnails", everyMin: 60, lockId: 7501, run: (db, now) => cacheThumbnails(db, { now, limit: 300 }) },
+  { name: "thumbnails", everyMin: 60, lockId: 7501, run: (db, now) => cacheThumbnails(db, { now, limit: 1000 }) },
   // Data-quality checks (counter decreases, stale/never-synced integrations, missing thumbnails). Writes issues only.
   { name: "quality", everyMin: 60, lockId: 7401, run: (db, now) => detectDataQuality(db, now) },
 ];

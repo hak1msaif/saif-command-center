@@ -53,7 +53,7 @@ describe("syncInstagram", () => {
     expect(s.media).toEqual({ seen: 3, inserted: 2, updated: 1 });
     expect(s.insights.mediaQueried).toBe(2);
     expect(s.insights.failures).toEqual([]);
-    expect(s.account.observations).toBe(16); // 10 totals + views by follower_type + reach and follows/unfollows by follow_type
+    expect(s.account.observations).toBe(16); // 10 totals + views, reach and follows/unfollows by follow_type
     const [acct] = await q("SELECT platform_account_id, id_is_placeholder FROM social_accounts");
     expect(acct).toEqual({ platform_account_id: "17841", id_is_placeholder: false });
     const [integ] = await q("SELECT provider, status, api_version FROM platform_integrations");
@@ -106,8 +106,8 @@ describe("syncInstagram", () => {
     const s = await syncInstagram(db, c, { mediaLimit: 1, insightsLimit: 0, now: later, accountDays: 5 });
     const days = await q("SELECT DISTINCT interval_start FROM metric_observations WHERE metric_name='account_views' AND breakdown='{}'::jsonb");
     expect(days.length).toBe(5);
-    const split = await q("SELECT DISTINCT breakdown->>'follower_type' AS t, breakdown FROM metric_observations WHERE metric_name='account_views' AND breakdown <> '{}'::jsonb ORDER BY 1");
-    expect(split.map((r) => r.breakdown)).toEqual([{ follower_type: "FOLLOWER" }, { follower_type: "NON_FOLLOWER" }]);
+    const split = await q("SELECT DISTINCT breakdown->>'follow_type' AS t, breakdown FROM metric_observations WHERE metric_name='account_views' AND breakdown <> '{}'::jsonb ORDER BY 1");
+    expect(split.map((r) => r.breakdown)).toEqual([{ follow_type: "FOLLOWER" }, { follow_type: "NON_FOLLOWER" }]);
     expect(s.account.error).toBeUndefined();
     const calls = () => f.calls.filter((u) => u.pathname.endsWith("/17841/insights")).length;
     const before = calls();
