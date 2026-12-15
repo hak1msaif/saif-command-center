@@ -19,7 +19,8 @@
     "sync:instagram": "tsx scripts/sync-instagram.ts",
     "connect": "tsx scripts/connect.ts",
     "sync:tiktok": "tsx scripts/sync-platform.ts tiktok",
-    "sync:youtube": "tsx scripts/sync-platform.ts youtube"
+    "sync:youtube": "tsx scripts/sync-platform.ts youtube",
+    "owner:set": "tsx scripts/set-owner.ts"
   },
   "dependencies": {
     "csv-parse": "^7.0.3",

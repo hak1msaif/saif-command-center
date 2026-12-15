@@ -28,6 +28,15 @@ npm run sync:youtube -- --videos 50 --analytics 10 --days 28
 npm run sync:instagram -- --media 50 --insights 25   # uses INSTAGRAM_ACCESS_TOKEN
 ```
 
+## Dashboard (`web/`, Next.js 16)
+```bash
+npm run owner:set -- you@example.com "Your Name"   # create/reset the single owner login (hidden password prompt)
+cd web && npm install && DATABASE_URL=… npm run dev  # http://localhost:3000
+# production: `npx next build` → node web/.next/standalone/web/server.js (PORT, HOSTNAME); /healthz for health checks
+```
+Sign-in: scrypt password hashes, server-side sessions (only a hash of the cookie is stored), lockout after 8 failures
+in 15 min, role checks on every page (owner > admin > editor > analyst > viewer). Pages: Overview, Content, Integrations.
+
 ## Layout
 - `src/connectors/` — Instagram, TikTok, YouTube clients + sync, OAuth/token storage, quota ledger
 - `db/migrations/` — SQL migrations (forward-only)

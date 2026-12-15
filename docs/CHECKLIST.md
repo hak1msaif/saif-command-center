@@ -23,11 +23,12 @@ Updated 2026-12-15. "Completed" means implemented **and** covered by passing tes
 - [x] Encrypted token storage, refresh manager and re-auth alerts — src/connectors/oauth.ts, tokens.ts
 - [x] Local sign-in command `npm run connect -- tiktok|youtube` and `npm run sync:tiktok|sync:youtube`
 
+- [x] Dashboard shell (web/, Next.js 16 + Tailwind 4): brand palette, owner sign-in with lockout, server-side sessions, RBAC on every page, Overview / Content (filters, Trial Reels, provenance + provisional markers) / Integrations (token lifetimes, budgets) — tests/db/auth.test.ts, CI web build
+
 ## In progress
 - [ ] Phase 2 data foundation (see Pending)
 
 ## Pending (next, Phase 2 — no credentials needed to start)
-- [ ] Next.js app shell with brand palette, owner login, RBAC middleware
 - [ ] Ingestion worker (pg-boss) and connector framework with fixture-based tests
 - [ ] Import pipeline: native export CSV, vidIQ (YouTube history), screenshot entry form for Trial Reels (Buzzfy done)
 - [ ] Cross-platform content matching (publish-job link, asset hash, caption similarity with confidence)
