@@ -39,7 +39,8 @@ Updated 2026-12-15. "Completed" means implemented **and** covered by passing tes
 
 ## Requires Hakim's approval
 - [ ] GitHub repository owner/name
-- [ ] Hosting option and monthly spend (lean ≈ $140–220/mo vs managed ≈ $230–400/mo at full volume)
+- [x] Hosting option: lean (single owned server, Docker Compose), chosen 2026-12-15
+- [ ] Approval to provision that server and its monthly spend (≈ $140–220/mo at full volume)
 - [ ] Object storage provider (R2) for video assets
 - [ ] AI provider spend caps per agent
 - [ ] Any use of Trial Reel `SS_PERFORMANCE` auto-graduation
