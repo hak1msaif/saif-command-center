@@ -53,7 +53,7 @@ describe("syncInstagram", () => {
     expect(s.media).toEqual({ seen: 3, inserted: 2, updated: 1 });
     expect(s.insights.mediaQueried).toBe(2);
     expect(s.insights.failures).toEqual([]);
-    expect(s.account.observations).toBe(16); // 10 totals + views/reach by follower_type + follows/unfollows by follow_type
+    expect(s.account.observations).toBe(16); // 10 totals + views by follower_type + reach and follows/unfollows by follow_type
     const [acct] = await q("SELECT platform_account_id, id_is_placeholder FROM social_accounts");
     expect(acct).toEqual({ platform_account_id: "17841", id_is_placeholder: false });
     const [integ] = await q("SELECT provider, status, api_version FROM platform_integrations");

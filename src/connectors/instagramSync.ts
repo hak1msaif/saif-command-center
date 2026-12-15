@@ -37,7 +37,8 @@ const ACCOUNT_TOTAL_METRICS = ["reach", "views", "accounts_engaged", "total_inte
 const PROVISIONAL_HOURS = 48;
 /** Account insights for a day keep changing for ~2 days; after that a day is stored once as final. */
 const ACCOUNT_SETTLE_HOURS = 48;
-const ACCOUNT_BREAKDOWNS: Array<[string, string]> = [["views", "follower_type"], ["reach", "follower_type"], ["follows_and_unfollows", "follow_type"]];
+/** Meta names the dimension differently per metric: views uses follower_type, reach and follows use follow_type. */
+const ACCOUNT_BREAKDOWNS: Array<[string, string]> = [["views", "follower_type"], ["reach", "follow_type"], ["follows_and_unfollows", "follow_type"]];
 
 export async function syncInstagram(db: pg.ClientBase, client: InstagramClient, o: IgSyncOptions): Promise<IgSyncSummary> {
   const now = o.now ?? new Date();

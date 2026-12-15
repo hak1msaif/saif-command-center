@@ -83,6 +83,10 @@ jobs:
           \echo '   breakdown values'
           SELECT metric_name, breakdown, count(*) FROM metric_observations
           WHERE metric_name IN ('account_reach','account_views','account_follows_and_unfollows') AND breakdown <> '{}'::jsonb GROUP BY 1,2 ORDER BY 1,2;
+          \echo '== recent partial/failed job errors'
+          SELECT context->>'job' AS job, created_at, message, left(coalesce(context->>'errors', context->>'error'), 600) AS errors
+          FROM system_logs WHERE service='worker' AND (context->>'outcome'='partial' OR message='job failed')
+          ORDER BY created_at DESC LIMIT 6;
           \echo '== backups'
           SQL
           ssh prod "ls -la /opt/saif/backups | tail -5" | tee -a status.txt
