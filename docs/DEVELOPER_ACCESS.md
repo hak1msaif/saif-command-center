@@ -1,0 +1,26 @@
+# Developer access (platform apps)
+
+Set up 2026-12-15. Secret values are stored only as GitHub Actions secrets
+(Settings → Secrets and variables → Actions) under the names used in `.env.example`.
+Never commit them.
+
+## TikTok (Login Kit + Display API scopes)
+- App: "Saif Command Center", owner: individual developer account.
+- Running in **Sandbox** ("Saif Personal") — no app review needed. Target user: @hak1m.
+- Sandbox credentials are separate from Production credentials; the secrets hold the **sandbox** ones.
+- Platform: **Desktop** (TikTok's Web platform rejects localhost redirect URIs).
+- Redirect URI: `http://localhost:3000/api/auth/tiktok/callback/` (trailing slash is part of the registered URI).
+- Scopes: `user.info.basic`, `user.info.profile`, `user.info.stats`, `video.list`.
+- Website / Terms / Privacy URLs are placeholders (Instagram profile). Production review would need a real domain with these pages.
+- Secrets: `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`.
+
+## YouTube (Google Cloud)
+- Project ID: `saif-command-center`. Enabled: YouTube Data API v3, YouTube Analytics API.
+- OAuth consent: External, **Testing**, one test user (owner's Google account).
+  In Testing, refresh tokens expire after 7 days; publish the app before relying on unattended sync.
+- OAuth client: Web application, redirect `http://localhost:3000/api/auth/google/callback`.
+- Scopes requested at runtime: `youtube.readonly`, `yt-analytics.readonly`.
+- Secrets: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`.
+
+When the app gets a hosted domain, add the hosted callback URLs next to the localhost ones in both consoles
+(TikTok: switch to/add the Web platform with an https URI).
