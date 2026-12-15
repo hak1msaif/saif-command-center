@@ -38,9 +38,9 @@ jobs:
       - name: Upload and build
         run: |
           echo "Deploying $(git rev-parse --short HEAD) ($REF) to staging"
-          git archive --format=tar HEAD | ssh prod "mkdir -p /opt/saif-staging/src && rm -rf /opt/saif-staging/src/* && tar -x -C /opt/saif-staging/src"
+          git archive --format=tar HEAD | ssh prod "mkdir -p /opt/saif/staging/src && rm -rf /opt/saif/staging/src/* && tar -x -C /opt/saif/staging/src"
           # Staging has its own generated database password and token key; production's .env.server is never read.
-          ssh prod "set -euo pipefail; cd /opt/saif-staging && umask 077 \
+          ssh prod "set -euo pipefail; cd /opt/saif/staging && umask 077 \
             && if [ ! -f .env ]; then printf 'POSTGRES_PASSWORD=%s\nTOKEN_ENCRYPTION_KEY=%s\nTOKEN_ENCRYPTION_KEY_ID=staging1\nDISPLAY_TIMEZONE=America/New_York\n' \
                  \"\$(openssl rand -hex 24)\" \"\$(openssl rand -base64 32)\" > .env; fi \
             && cp src/deploy/compose.staging.yml compose.yml \
@@ -54,12 +54,12 @@ jobs:
           ssh prod "REFRESH=${{ inputs.refresh_data }} bash -s" <<'EOF'
           set -euo pipefail
           umask 077
-          if [ "$REFRESH" != "true" ] && [ -f /opt/saif-staging/.seeded ]; then echo "Keeping existing staging data"; exit 0; fi
-          mkdir -p /opt/saif-staging/tmp
+          if [ "$REFRESH" != "true" ] && [ -f /opt/saif/staging/.seeded ]; then echo "Keeping existing staging data"; exit 0; fi
+          mkdir -p /opt/saif/staging/tmp
           # Read-only dump of production (same command as the nightly backup).
-          (cd /opt/saif && docker compose exec -T db pg_dump -U saif -d saif -Fc) > /opt/saif-staging/tmp/prod.dump
-          test -s /opt/saif-staging/tmp/prod.dump
-          cd /opt/saif-staging
+          (cd /opt/saif && docker compose exec -T db pg_dump -U saif -d saif -Fc) > /opt/saif/staging/tmp/prod.dump
+          test -s /opt/saif/staging/tmp/prod.dump
+          cd /opt/saif/staging
           S="docker compose -p saif-staging"
           $S stop app || true
           $S up -d db
@@ -73,20 +73,20 @@ jobs:
                    last_error = 'Staging copy: tokens removed';
             DELETE FROM app_sessions;
             DELETE FROM login_attempts;"
-          date -u +%FT%TZ > /opt/saif-staging/.seeded
+          date -u +%FT%TZ > /opt/saif/staging/.seeded
           echo "Staging data refreshed from production and scrubbed"
           EOF
       - name: Start
         run: |
-          ssh prod "cd /opt/saif-staging && test -f compose.yml && docker compose -p saif-staging up -d --remove-orphans"
+          ssh prod "cd /opt/saif/staging && test -f compose.yml && docker compose -p saif-staging up -d --remove-orphans"
       - name: Check health
         run: |
           for i in $(seq 1 30); do
-            if ssh prod "cd /opt/saif-staging && docker compose -p saif-staging exec -T app node -e \"fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""; then
+            if ssh prod "cd /opt/saif/staging && docker compose -p saif-staging exec -T app node -e \"fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""; then
               echo "healthy"; exit 0; fi
             sleep 5
           done
-          ssh prod "cd /opt/saif-staging && docker compose -p saif-staging logs --tail 80 app migrate" || true
+          ssh prod "cd /opt/saif/staging && docker compose -p saif-staging logs --tail 80 app migrate" || true
           exit 1
       - name: Summary
         if: always()

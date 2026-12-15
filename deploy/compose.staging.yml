@@ -1,5 +1,5 @@
 # Staging stack: same droplet, separate compose project (always run with `-p saif-staging`), its own database and keys.
-# Lives at /opt/saif-staging. No worker and no platform secrets: staging never calls Instagram, TikTok or YouTube and never publishes.
+# Lives at /opt/saif/staging (the deploy user owns /opt/saif, not /opt). No worker and no platform secrets: staging never calls Instagram, TikTok or YouTube and never publishes.
 # Served at https://staging.closingsaif.com by the production Caddy over the shared "saif-edge" network.
 name: saif-staging
 services:
