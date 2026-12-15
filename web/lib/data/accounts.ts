@@ -9,6 +9,12 @@ export const FOLLOWER_METRIC: Record<Platform, string> = {
 };
 
 const VALID = `o.quality <> 'rejected' AND NOT EXISTS (SELECT 1 FROM metric_observations c WHERE c.supersedes_id = o.id)`;
+/** When the same window was stored by the live API and by an import, use the live API row (then the latest of that source). Never sum across sources. */
+export const PREFER_LIVE = `(o.source = 'instagram_api') DESC`;
+/** Meta names the follower split "follower_type" for views and "follow_type" for reach (the Buzzfy import used follow_type too).
+ *  Outside follows/unfollows both mean the same split, so they are one key before de-duplicating; otherwise one day could count twice. */
+const NORM_BD = `(CASE WHEN o.metric_name <> 'account_follows_and_unfollows' AND o.breakdown ? 'follow_type'
+  THEN (o.breakdown - 'follow_type') || jsonb_build_object('follower_type', o.breakdown->'follow_type') ELSE o.breakdown END)`;
 
 export interface Account {
   id: string; platform: Platform; handle: string; displayName: string | null; profileUrl: string | null; placeholder: boolean;
@@ -49,7 +55,7 @@ export async function followDays(accountId: string): Promise<FollowDay[]> {
      FROM metric_observations o
      WHERE o.social_account_id = $1 AND o.publication_id IS NULL AND o.metric_name = 'account_follows_and_unfollows' AND ${VALID}
        AND o.interval_end - o.interval_start = interval '1 day'
-     ORDER BY o.interval_start, o.breakdown->>'follow_type', o.observed_at DESC`,
+     ORDER BY o.interval_start, o.breakdown->>'follow_type', ${PREFER_LIVE}, o.observed_at DESC`,
     [accountId],
   )).rows;
   const by = new Map<string, FollowDay>();
@@ -73,20 +79,13 @@ export async function accountIntervals(accountId: string, metrics?: string[]): P
   let extra = "";
   if (metrics?.length) { params.push(metrics); extra = ` AND o.metric_name = ANY($2)`; }
   return (await db().query(
-    `SELECT DISTINCT ON (o.metric_name, o.breakdown, o.interval_start, o.interval_end) o.metric_name AS metric, o.breakdown, o.value::float8 AS value,
+    `SELECT DISTINCT ON (o.metric_name, ${NORM_BD}, o.interval_start, o.interval_end) o.metric_name AS metric, ${NORM_BD} AS breakdown, o.value::float8 AS value,
             o.interval_start AS start, o.interval_end AS "end", o.source::text AS source, o.quality::text AS quality, o.observed_at AS "observedAt"
      FROM metric_observations o
      WHERE o.social_account_id = $1 AND o.publication_id IS NULL AND o.kind = 'interval' AND o.metric_name <> 'account_follows_and_unfollows' AND ${VALID}${extra}
-     ORDER BY o.metric_name, o.breakdown, o.interval_start, o.interval_end, o.observed_at DESC`,
+     ORDER BY o.metric_name, ${NORM_BD}, o.interval_start, o.interval_end, ${PREFER_LIVE}, o.observed_at DESC`,
     params,
-  )).rows.map((r) => ({ ...r, breakdown: normalizeBreakdown(r.breakdown) }));
-}
-
-/** The Buzzfy import labelled the follower split of reach "follow_type"; the live API rows use "follower_type". Treat them as one key. */
-function normalizeBreakdown(b: Record<string, string>): Record<string, string> {
-  if (!b || !("follow_type" in b)) return b;
-  const { follow_type, ...rest } = b;
-  return { ...rest, follower_type: follow_type };
+  )).rows;
 }
 
 export interface DistRow { metric: string; breakdown: Record<string, string>; value: number; start: Date | null; end: Date | null; observedAt: Date; source: string }
