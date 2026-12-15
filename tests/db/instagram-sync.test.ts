@@ -23,7 +23,14 @@ function graph(opts: { failInsightsFor?: string } = {}) {
       const metrics = u.searchParams.get("metric")!.split(",");
       return { body: { data: metrics.map((m) => ({ name: m, period: "lifetime", values: [{ value: m === "views" ? 1000 : 10 }] })) } };
     } },
-    { match: path("/17841/insights"), respond: (u) => ({ body: { data: u.searchParams.get("metric")!.split(",").map((m) => ({ name: m, period: "day", total_value: { value: 123 } })) } }) },
+    { match: path("/17841/insights"), respond: (u) => {
+      const dim = u.searchParams.get("breakdown");
+      if (dim) {
+        const vals = dim === "follow_type" ? ["FOLLOWER", "NON_FOLLOWER"] : ["FOLLOWER", "NON_FOLLOWER"];
+        return { body: { data: [{ name: u.searchParams.get("metric"), period: "day", total_value: { breakdowns: [{ dimension_keys: [dim], results: vals.map((v, i) => ({ dimension_values: [v], value: 10 + i })) }] } }] } };
+      }
+      return { body: { data: u.searchParams.get("metric")!.split(",").map((m) => ({ name: m, period: "day", total_value: { value: 123 } })) } };
+    } },
     { match: path("/17841"), respond: () => ({ body: { id: "17841", username: "hak1msaif", followers_count: 32400 } }) },
   ]);
 }
@@ -46,7 +53,7 @@ describe("syncInstagram", () => {
     expect(s.media).toEqual({ seen: 3, inserted: 2, updated: 1 });
     expect(s.insights.mediaQueried).toBe(2);
     expect(s.insights.failures).toEqual([]);
-    expect(s.account.observations).toBe(10);
+    expect(s.account.observations).toBe(16); // 10 totals + views/reach by follower_type + follows/unfollows by follow_type
     const [acct] = await q("SELECT platform_account_id, id_is_placeholder FROM social_accounts");
     expect(acct).toEqual({ platform_account_id: "17841", id_is_placeholder: false });
     const [integ] = await q("SELECT provider, status, api_version FROM platform_integrations");
@@ -55,7 +62,7 @@ describe("syncInstagram", () => {
 
   it("keeps imported captions, fills thumbnails/links, and marks young media provisional", async () => {
     const pubs = await q("SELECT platform_media_id AS id, caption, permalink, thumbnail_url, media_kind FROM publications ORDER BY 1");
-    expect(pubs.find((p) => p.id === "m-old")).toMatchObject({ caption: "from buzzfy", permalink: "https://www.instagram.com/p/O/", thumbnail_url: null, media_kind: "carousel" });
+    expect(pubs.find((p) => p.id === "m-old")).toMatchObject({ caption: "from buzzfy", permalink: "https://www.instagram.com/p/O/", thumbnail_url: "https://cdn/o.jpg", media_kind: "carousel" });
     expect(pubs.find((p) => p.id === "m-new")).toMatchObject({ thumbnail_url: "https://cdn/n.jpg", media_kind: "reel" });
     const obs = await q(`SELECT p.platform_media_id AS id, o.metric_name, o.quality, o.source FROM metric_observations o JOIN publications p ON p.id=o.publication_id`);
     expect(obs.filter((o) => o.id === "m-new").every((o) => o.quality === "provisional")).toBe(true);
@@ -90,5 +97,22 @@ describe("syncInstagram", () => {
     const f = fakeFetch([{ match: path("/debug_token"), respond: () => ({ body: { data: { is_valid: false, expires_at: 1 } } }) }]);
     const c = new InstagramClient({ token: "EAAfake", igUserId: "17841", appId: "app", appSecret: "sec", fetchImpl: f.impl });
     await expect(syncInstagram(db, c, { mediaLimit: 1, insightsLimit: 1, now })).rejects.toThrow(/invalid or expired/);
+  });
+
+  it("backfills settled account days once and re-reads only recent days", async () => {
+    const f = graph();
+    const c = new InstagramClient({ token: "EAAfake", igUserId: "17841", appId: "app", appSecret: "sec", fetchImpl: f.impl, sleeper: async () => {} });
+    const later = new Date(now.getTime() + 2 * 60_000);
+    const s = await syncInstagram(db, c, { mediaLimit: 1, insightsLimit: 0, now: later, accountDays: 5 });
+    const days = await q("SELECT DISTINCT interval_start FROM metric_observations WHERE metric_name='account_views' AND breakdown='{}'::jsonb");
+    expect(days.length).toBe(5);
+    const split = await q("SELECT DISTINCT breakdown->>'follower_type' AS t, breakdown FROM metric_observations WHERE metric_name='account_views' AND breakdown <> '{}'::jsonb ORDER BY 1");
+    expect(split.map((r) => r.breakdown)).toEqual([{ follower_type: "FOLLOWER" }, { follower_type: "NON_FOLLOWER" }]);
+    expect(s.account.error).toBeUndefined();
+    const calls = () => f.calls.filter((u) => u.pathname.endsWith("/17841/insights")).length;
+    const before = calls();
+    await syncInstagram(db, c, { mediaLimit: 1, insightsLimit: 0, now: new Date(later.getTime() + 60_000), accountDays: 5 });
+    // settled days (3 of the 5, older than 48 h) are skipped; the 2 recent days are re-read (4 calls each)
+    expect(calls() - before).toBe(2 * 4);
   });
 });

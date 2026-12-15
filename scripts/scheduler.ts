@@ -19,6 +19,7 @@ import { YouTubeClient, refreshGoogleToken } from "../src/connectors/youtube.ts"
 import { syncYouTube } from "../src/connectors/youtubeSync.ts";
 import { loadKey } from "../src/security/crypto.ts";
 import { detectDataQuality } from "../src/quality/detect.ts";
+import { cacheThumbnails } from "../src/media/thumbnails.ts";
 
 const env = process.env;
 if (!env.DATABASE_URL) throw new Error("DATABASE_URL is required");
@@ -42,46 +43,63 @@ async function connected(db: pg.PoolClient, provider: string): Promise<string[]>
 const key = () => loadKey(env.TOKEN_ENCRYPTION_KEY);
 const keyId = env.TOKEN_ENCRYPTION_KEY_ID || "k1";
 
-const instagram = (mediaLimit: number, insightsLimit: number, skipAccountTotals = false) => (db: pg.PoolClient, now: Date) => {
+const instagram = (mediaLimit: number, insightsLimit: number, skipAccountTotals = false, accountDays = 1) => (db: pg.PoolClient, now: Date) => {
   if (!env.INSTAGRAM_ACCESS_TOKEN) return null;
   const client = new InstagramClient({
     token: env.INSTAGRAM_ACCESS_TOKEN, igUserId: env.INSTAGRAM_USER_ID || "17841404198468552",
     appId: env.META_APP_ID || undefined, appSecret: env.META_APP_SECRET || undefined,
   });
-  return syncInstagram(db, client, { mediaLimit, insightsLimit, now, allowTokenRefresh: false, skipAccountTotals }).then((s) => ({ ...s, token: { valid: s.token.valid, neverExpires: s.token.neverExpires } }));
+  return syncInstagram(db, client, { mediaLimit, insightsLimit, now, allowTokenRefresh: false, skipAccountTotals, accountDays }).then((s) => ({ ...s, token: { valid: s.token.valid, neverExpires: s.token.neverExpires } }));
 };
+
+const tiktok = (videoLimit: number) => async (db: pg.PoolClient, now: Date) => {
+  const ids = await connected(db, "tiktok_display");
+  const cfg = { clientKey: env.TIKTOK_CLIENT_KEY ?? "", clientSecret: env.TIKTOK_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/tiktok/callback` };
+  const out = [];
+  for (const id of ids) {
+    const t = await freshAccessToken(db, id, key(), keyId, (rt) => refreshTikTokToken(cfg, rt), now);
+    out.push(await syncTikTok(db, new TikTokClient(t.accessToken), { videoLimit, now }));
+  }
+  return ids.length ? out : "not connected";
+};
+
+const youtube = (videoLimit: number, analyticsLimit: number) => async (db: pg.PoolClient, now: Date) => {
+  const ids = await connected(db, "youtube_data");
+  const cfg = { clientId: env.GOOGLE_OAUTH_CLIENT_ID ?? "", clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/google/callback` };
+  const out = [];
+  for (const id of ids) {
+    const t = await freshAccessToken(db, id, key(), keyId, (rt) => refreshGoogleToken(cfg, rt), now);
+    out.push(await syncYouTube(db, new YouTubeClient(t.accessToken), { videoLimit, analyticsLimit, analyticsDays: 0, fullHistory: true, now }));
+  }
+  return ids.length ? out : "not connected";
+};
+
+/** Item-level failures inside a job result (IG insight failures, YouTube analytics failures, account totals errors, …). */
+export function failuresOf(x: unknown, acc: string[] = []): string[] {
+  if (Array.isArray(x)) { for (const v of x) failuresOf(v, acc); return acc; }
+  if (x && typeof x === "object") {
+    for (const [k, v] of Object.entries(x)) {
+      if ((k === "failures" || k === "analyticsFailures" || k === "thumbnailFailures") && Array.isArray(v)) acc.push(...v.map(String));
+      else if (k === "error" && typeof v === "string") acc.push(v);
+      else if (typeof v === "object") failuresOf(v, acc);
+    }
+  }
+  return acc;
+}
 
 const JOBS: Job[] = [
   { name: "instagram:hourly", everyMin: 60, lockId: 7101, run: instagram(50, 25) },
-  { name: "instagram:daily", everyMin: 24 * 60, lockId: 7102, run: instagram(200, 100) },
+  // Daily deep pass: newest 200 with insights + per-UTC-day account totals (and follower/non-follower splits) for 30 days.
+  { name: "instagram:daily", everyMin: 24 * 60, lockId: 7102, run: instagram(200, 100, false, 30) },
   // Full catalog: refreshes thumbnail URLs (Instagram CDN links expire), permalinks and like/comment counts for every post.
   { name: "instagram:catalog", everyMin: 24 * 60, lockId: 7103, run: instagram(5000, 0, true) },
-  {
-    name: "tiktok", everyMin: 6 * 60, lockId: 7201, provider: "tiktok_display",
-    run: async (db, now) => {
-      const ids = await connected(db, "tiktok_display");
-      const cfg = { clientKey: env.TIKTOK_CLIENT_KEY ?? "", clientSecret: env.TIKTOK_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/tiktok/callback/` };
-      const out = [];
-      for (const id of ids) {
-        const t = await freshAccessToken(db, id, key(), keyId, (rt) => refreshTikTokToken(cfg, rt), now);
-        out.push(await syncTikTok(db, new TikTokClient(t.accessToken), { videoLimit: 50, now }));
-      }
-      return ids.length ? out : "not connected";
-    },
-  },
-  {
-    name: "youtube", everyMin: 6 * 60, lockId: 7301, provider: "youtube_data",
-    run: async (db, now) => {
-      const ids = await connected(db, "youtube_data");
-      const cfg = { clientId: env.GOOGLE_OAUTH_CLIENT_ID ?? "", clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/google/callback` };
-      const out = [];
-      for (const id of ids) {
-        const t = await freshAccessToken(db, id, key(), keyId, (rt) => refreshGoogleToken(cfg, rt), now);
-        out.push(await syncYouTube(db, new YouTubeClient(t.accessToken), { videoLimit: 50, analyticsLimit: 10, analyticsDays: 28, now }));
-      }
-      return ids.length ? out : "not connected";
-    },
-  },
+  { name: "tiktok", everyMin: 6 * 60, lockId: 7201, provider: "tiktok_display", run: tiktok(50) },
+  // Full backfill/refresh of every video the Display API lists (public counters + fresh cover URLs, which expire in 6 h).
+  { name: "tiktok:catalog", everyMin: 24 * 60, lockId: 7202, provider: "tiktok_display", run: tiktok(5000) },
+  // Every upload + daily Analytics for every video, incremental (final days already stored are not re-fetched).
+  { name: "youtube", everyMin: 6 * 60, lockId: 7301, provider: "youtube_data", run: youtube(1000, 1000) },
+  // Stored thumbnail copies (platform CDN links expire). Newest first, up to 300 per run.
+  { name: "thumbnails", everyMin: 60, lockId: 7501, run: (db, now) => cacheThumbnails(db, { now, limit: 300 }) },
   // Data-quality checks (counter decreases, stale/never-synced integrations, missing thumbnails). Writes issues only.
   { name: "quality", everyMin: 60, lockId: 7401, run: (db, now) => detectDataQuality(db, now) },
 ];
@@ -131,7 +149,14 @@ async function tick() {
         if (p === null) { await log("info", "job skipped", { job: job.name, reason: "not configured" }); continue; }
         const result = await p;
         if (result === "not connected") await log("info", "job skipped", { job: job.name, reason: "not connected" });
-        else await log("info", "job done", { job: job.name, ms: Date.now() - started, result });
+        else {
+          // outcome: success = every item worked; partial = the job ran but some items failed (see errors).
+          const failures = failuresOf(result);
+          await log(failures.length ? "warn" : "info", "job done", {
+            job: job.name, ms: Date.now() - started, outcome: failures.length ? "partial" : "success",
+            failures: failures.length, errors: failures.slice(0, 3), result,
+          });
+        }
       } catch (e) {
         await log("error", "job failed", { job: job.name, ms: Date.now() - started, error: describe(e) });
         if (job.provider) {

@@ -273,4 +273,17 @@ export class InstagramClient {
     for (const d of r.data) if (typeof d.total_value?.value === "number") out[d.name] = d.total_value.value;
     return out;
   }
+
+  /** One metric split by a breakdown (e.g. views by follower_type, follows_and_unfollows by follow_type). */
+  async accountBreakdown(metric: string, breakdown: string, since: Date, until: Date): Promise<Record<string, number>> {
+    const r = await this.get<{ data: Array<{ name: string; total_value?: { breakdowns?: Array<{ results?: Array<{ dimension_values: string[]; value: number }> }> } }> }>(
+      `${this.o.igUserId}/insights`,
+      { metric, period: "day", metric_type: "total_value", breakdown, since: String(Math.floor(since.getTime() / 1000)), until: String(Math.floor(until.getTime() / 1000)) },
+    );
+    const out: Record<string, number> = {};
+    for (const d of r.data) for (const b of d.total_value?.breakdowns ?? []) for (const res of b.results ?? []) {
+      if (typeof res.value === "number" && res.dimension_values[0]) out[res.dimension_values[0]] = res.value;
+    }
+    return out;
+  }
 }

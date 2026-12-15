@@ -16,6 +16,9 @@ export interface YtSyncOptions {
   analyticsLimit: number;
   /** days of daily Analytics to (re)fetch, ending yesterday (Pacific) */
   analyticsDays: number;
+  /** fetch each video's full daily history from its publish day, incrementally: days already stored as final are
+   *  skipped and only the latency window (last ~3 days) is re-fetched. Overrides analyticsDays. */
+  fullHistory?: boolean;
   now?: Date;
   /** stop before spending Data API units below this reserve */
   quotaReserve?: number;
@@ -130,11 +133,23 @@ export async function syncYouTube(db: pg.ClientBase, client: YouTubeClient, o: Y
 
     // Daily Analytics for the newest uploads, ending yesterday (Pacific). Never before the video existed.
     const analyticsFailures: string[] = [];
-    if (o.analyticsLimit > 0 && o.analyticsDays > 0) {
+    if (o.analyticsLimit > 0 && (o.analyticsDays > 0 || o.fullHistory)) {
       const endDay = ymd(new Date(quotaWindow.getTime() - 3_600_000));
       for (const v of videos.slice(0, o.analyticsLimit)) {
         const firstDay = ymd(new Date(v.publishedAt));
-        const wantStart = ymd(new Date(quotaWindow.getTime() - o.analyticsDays * 86_400_000 + 3_600_000));
+        let wantStart: string;
+        if (o.fullHistory) {
+          // Resume after the last day already stored as final; always re-fetch the provider's latency window.
+          const lastFinal = (await db.query(
+            `SELECT max(interval_start) AS d FROM metric_observations
+             WHERE publication_id=$1 AND metric_name='yta_views' AND source='youtube_analytics_api' AND quality='ok'`, [pubIds.get(v.id)],
+          )).rows[0].d as Date | null;
+          const latencyStart = ymd(new Date(quotaWindow.getTime() - (Math.ceil(ANALYTICS_LATENCY_HOURS / 24) + 1) * 86_400_000 + 3_600_000));
+          const afterFinal = lastFinal ? ymd(new Date(new Date(lastFinal).getTime() + 86_400_000 + 3_600_000)) : firstDay;
+          wantStart = afterFinal < latencyStart ? afterFinal : latencyStart;
+        } else {
+          wantStart = ymd(new Date(quotaWindow.getTime() - o.analyticsDays * 86_400_000 + 3_600_000));
+        }
         const startDay = wantStart > firstDay ? wantStart : firstDay;
         if (startDay > endDay) continue;
         try {

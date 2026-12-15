@@ -160,3 +160,36 @@ describe("value sign rule", () => {
     await expect(db.query(base, [acct, "data_viewCount", "cumulative", -1, null, null, "neg-cumulative"])).rejects.toThrow(/metric_observations_value_sign/);
   });
 });
+
+describe("syncYouTube fullHistory", () => {
+  it("backfills from the publish day once, then only re-fetches the latency window", async () => {
+    const d = await freshDb();
+    const days = (a: string, b: string) => { const out: string[] = []; for (let t = Date.parse(`${a}T12:00:00Z`); t <= Date.parse(`${b}T12:00:00Z`); t += 86_400_000) out.push(new Date(t).toISOString().slice(0, 10)); return out; };
+    const published = new Date(Date.now() - 20 * 86_400_000).toISOString();
+    const f = recordingFetch((req) => {
+      const p = req.url.pathname;
+      if (p.endsWith("/channels")) return { body: { items: [{ id: "UCh", snippet: { title: "H" }, contentDetails: { relatedPlaylists: { uploads: "UUh" } }, statistics: { hiddenSubscriberCount: true } }] } };
+      if (p.endsWith("/playlistItems")) return { body: { items: [{ contentDetails: { videoId: "v1" } }] } };
+      if (p.endsWith("/videos")) return { body: { items: [{ id: "v1", snippet: { title: "t", publishedAt: published }, statistics: { viewCount: "5" } }] } };
+      if (p.endsWith("/v2/reports")) {
+        const rows = days(req.url.searchParams.get("startDate")!, req.url.searchParams.get("endDate")!).map((dd) => [dd, 10]);
+        return { body: { columnHeaders: [{ name: "day" }, { name: "views" }], rows } };
+      }
+      return undefined;
+    });
+    const mk = () => new YouTubeClient("t", { fetchImpl: f.impl, retry: fastRetry, sleeper: noSleep });
+    const now1 = new Date();
+    await syncYouTube(d, mk(), { videoLimit: 10, analyticsLimit: 10, analyticsDays: 0, fullHistory: true, now: now1 });
+    const reports = () => f.calls.filter((c) => c.url.pathname.endsWith("/v2/reports"));
+    const pubDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(published));
+    expect(reports()[0]!.url.searchParams.get("startDate")).toBe(pubDay);
+    const firstCount = (await d.query("SELECT count(*)::int AS n FROM metric_observations WHERE metric_name='yta_views'")).rows[0].n;
+    expect(firstCount).toBeGreaterThanOrEqual(19);
+    await syncYouTube(d, mk(), { videoLimit: 10, analyticsLimit: 10, analyticsDays: 0, fullHistory: true, now: new Date(now1.getTime() + 61_000) });
+    const second = reports()[1]!.url.searchParams.get("startDate")!;
+    expect(second > pubDay).toBe(true);
+    const span = days(second, reports()[1]!.url.searchParams.get("endDate")!).length;
+    expect(span).toBeLessThanOrEqual(5);
+    await d.end();
+  });
+});
