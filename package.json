@@ -1,0 +1,29 @@
+{
+  "name": "saif-command-center",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SAIF Content Intelligence Command Center: data foundation, metric engine and orchestration core",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:db": "vitest run tests/db",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "budget": "tsx scripts/polling-budget.ts"
+  },
+  "dependencies": {
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
