@@ -6,6 +6,9 @@ import { db } from "../../../lib/db";
 import { requireUser } from "../../../lib/session";
 import { ASSIGNEES, STATES, type ContentState } from "../../../lib/production";
 import { driveUri, parseDriveFileLink } from "../../../lib/drive";
+import { studioFromEnv } from "../../../../src/studio/client";
+import { approveRender, cancelStudioJob, createStudioJob, requestRenderChanges, revokeRenderApproval } from "../../../../src/studio/jobs";
+import { sendNow } from "../../../../src/studio/outbox";
 
 const str = (f: FormData, k: string, max = 4000) => {
   const v = String(f.get(k) ?? "").trim().slice(0, max);
@@ -428,4 +431,66 @@ export async function approveScripts(f: FormData): Promise<void> {
   revalidatePath("/decisions");
   revalidatePath("/founder");
   redirect(`/decisions?approved=${ok}${skipped.length ? `&skipped=${encodeURIComponent(skipped.join(","))}` : ""}`);
+}
+
+// ---------------------------------------------------------------- SAIF Studio
+// Each decision is saved with its outgoing call in one transaction; the call is then sent right away, and the worker
+// retries it if Studio couldn't be reached. Nothing here becomes public: Studio never publishes.
+
+const callbackUrl = () => `${(process.env.PUBLIC_BASE_URL || "https://app.closingsaif.com").replace(/\/$/, "")}/api/studio/events`;
+
+async function studioStep(code: string, run: (c: PoolClient) => Promise<{ outboxId: string }>, done: string): Promise<void> {
+  const back = `/production/${code}`;
+  let outboxId: string;
+  try {
+    outboxId = (await tx(run)).outboxId;
+  } catch (e) {
+    if (isRedirect(e)) throw e;
+    const m = dbMessage(e);
+    if (m) redirect(`${back}?error=${encodeURIComponent(m)}#editing`);
+    throw e;
+  }
+  const c = await db().connect();
+  let sent = "queued";
+  try {
+    const r = await sendNow(c, studioFromEnv(), outboxId);
+    sent = r?.status === "sent" ? "sent" : r?.status === "rejected" ? "refused" : "queued";
+  } finally {
+    c.release();
+  }
+  revalidatePath(back);
+  revalidatePath("/decisions");
+  revalidatePath("/founder");
+  redirect(`${back}?studio=${done}&delivery=${sent}#editing`);
+}
+
+export async function sendToStudio(f: FormData): Promise<void> {
+  const user = await requireUser("admin");
+  const code = String(f.get("code") ?? "");
+  if (!studioFromEnv()) redirect(`/production/${code}?error=${encodeURIComponent("SAIF Studio isn't connected yet")}#editing`);
+  await studioStep(code, (c) => createStudioJob(c, user.id, code, { template: String(f.get("template") ?? ""), callbackUrl: callbackUrl(), notes: str(f, "notes", 2000) }), "job");
+}
+
+export async function approveStudioRender(f: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const code = String(f.get("code") ?? "");
+  await studioStep(code, (c) => approveRender(c, user, code, String(f.get("render") ?? ""), String(f.get("sha") ?? ""), str(f, "comment", 1000)), "approved");
+}
+
+export async function revokeStudioApproval(f: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const code = String(f.get("code") ?? "");
+  await studioStep(code, (c) => revokeRenderApproval(c, user, code, String(f.get("approval") ?? ""), str(f, "reason", 1000)), "revoked");
+}
+
+export async function requestStudioChanges(f: FormData): Promise<void> {
+  const user = await requireUser("admin");
+  const code = String(f.get("code") ?? "");
+  await studioStep(code, (c) => requestRenderChanges(c, user, code, String(f.get("render") ?? ""), String(f.get("notes") ?? "").slice(0, 4000)), "changes");
+}
+
+export async function cancelStudio(f: FormData): Promise<void> {
+  const user = await requireUser("admin");
+  const code = String(f.get("code") ?? "");
+  await studioStep(code, (c) => cancelStudioJob(c, user, code, String(f.get("job") ?? "")), "cancel");
 }

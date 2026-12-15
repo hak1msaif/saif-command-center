@@ -25,6 +25,11 @@ const addFootage = async (id: string) => {
   const a = (await one("INSERT INTO creative_assets (master_content_id, kind, storage_uri) VALUES ($1, 'raw_footage', 's3://saif-media/raw/test.mov') RETURNING id", [id])).id;
   await db.query("INSERT INTO takes (master_content_id, name, asset_id) VALUES ($1, 'Take 1', $2)", [id, a]);
 };
+// A final edit is approved by the exact file: an asset with a sha256, approved with that hash (stricter gate since 0008).
+const finalAsset = async (id: string, sha = "f".repeat(64)) => {
+  const a = (await one("INSERT INTO creative_assets (master_content_id, kind, storage_uri, sha256) VALUES ($1, 'final_master', 's3://saif-media/final.mp4', $2) RETURNING id", [id, sha])).id;
+  return { id: a as string, sha };
+};
 const approve = (content: string, type: string, subject: string, hash: string, decision = "approved", by = owner) =>
   db.query("INSERT INTO approvals (subject_type, subject_id, subject_hash, decision, approver_id, master_content_id, decided_at) VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp())",
     [type, subject, hash, decision, by, content]);
@@ -98,7 +103,10 @@ describe("content lifecycle", () => {
     await addFootage(short);
     await move(short, "edit_under_review");
     await expectDbError(move(short, "final_edit_approved"), /final_asset/);
-    await approve(short, "final_asset", short, "h");
+    const fa = await finalAsset(short);
+    await approve(short, "final_asset", fa.id, "0".repeat(64));                  // hash isn't the file's
+    await expectDbError(move(short, "final_edit_approved"), /final_asset/);
+    await approve(short, "final_asset", fa.id, fa.sha);
     await move(short, "trials_awaiting_approval");
     await expectDbError(move(short, "trials_published"), /trial_experiment/);
     await approve(short, "trial_experiment", short, "h");
@@ -111,7 +119,8 @@ describe("content lifecycle", () => {
     const lv = await addScript(long, 1, "y");
     await approve(long, "script_version", lv.id, lv.content_sha256);
     await addFootage(long);
-    await approve(long, "final_asset", long, "h");
+    const lfa = await finalAsset(long);
+    await approve(long, "final_asset", lfa.id, lfa.sha);
     await move(long, "final_edit_approved");
     await expectDbError(move(long, "trials_awaiting_approval"), /not part of the long_form workflow/);
     await approve(long, "main_distribution", long, "h");

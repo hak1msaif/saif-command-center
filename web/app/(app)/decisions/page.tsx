@@ -18,7 +18,7 @@ const TYPE_LABEL: Record<string, string> = {
 
 /** Founder decisions whose approval screen is not built yet, and what each one is waiting on. */
 const NOT_YET: Partial<Record<ContentState, string>> = {
-  edit_under_review: "Edit approval opens when SAIF Studio is connected, so you can watch the exact render before approving it.",
+  edit_under_review: "Approve the exact render on the item's Editing card. Renders arrive there from SAIF Studio once it is connected.",
   trials_awaiting_approval: "Trial variant approval arrives with the Trial Reel Laboratory 2.0 milestone.",
   distribution_decision_pending: "The distribution decision arrives with the publishing milestone.",
 };
@@ -66,7 +66,7 @@ export default async function DecisionsPage({ searchParams }: { searchParams: SP
               <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                 <div className="min-w-0">
                   <p className="font-mono text-2xs text-faint">{c.code}</p>
-                  <Link href={`/production/${c.code}`} className="text-sm font-medium text-ink hover:underline">{c.title}</Link>
+                  <Link href={`/production/${c.code}${c.state === "edit_under_review" ? "#editing" : ""}`} className="text-sm font-medium text-ink hover:underline">{c.title}</Link>
                   <p className="text-xs text-muted">{NOT_YET[c.state]}</p>
                 </div>
                 <StateBadge state={c.state} />

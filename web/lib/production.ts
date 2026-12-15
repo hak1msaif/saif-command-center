@@ -57,6 +57,7 @@ export const BACKWARD: Array<[ContentState, ContentState]> = [
   ["ready_to_record", "script_revisions_requested"], ["recording_underway", "script_revisions_requested"],
   ["script_revisions_requested", "script_in_progress"], ["raw_footage_uploaded", "recording_underway"],
   ["edit_under_review", "edit_revisions_requested"], ["edit_revisions_requested", "editing_underway"],
+  ["final_edit_approved", "edit_under_review"],
   ["trials_awaiting_approval", "trial_variations_generated"], ["distribution_decision_pending", "trial_variations_generated"],
   ["repurpose_or_archived", "idea_submitted"],
 ];

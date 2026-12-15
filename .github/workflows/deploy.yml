@@ -50,6 +50,11 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          # SAIF Studio (empty until Studio exists; the connection stays off while STUDIO_BASE_URL is empty).
+          STUDIO_BASE_URL: ${{ vars.STUDIO_BASE_URL }}
+          STUDIO_OUTBOUND_SECRET: ${{ secrets.STUDIO_OUTBOUND_SECRET }}
+          STUDIO_INBOUND_SECRET: ${{ secrets.STUDIO_INBOUND_SECRET }}
+          STUDIO_INBOUND_SECRET_PREVIOUS: ${{ secrets.STUDIO_INBOUND_SECRET_PREVIOUS }}
         run: |
           umask 077
           {
@@ -58,7 +63,8 @@ jobs:
             echo "META_APP_ID=1195701406363625"
             echo "INSTAGRAM_REDIRECT_URI=https://app.closingsaif.com/api/auth/instagram/callback"
             for k in META_APP_SECRET INSTAGRAM_ACCESS_TOKEN TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET \
-                     GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET OPENAI_API_KEY ANTHROPIC_API_KEY XAI_API_KEY; do
+                     GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET OPENAI_API_KEY ANTHROPIC_API_KEY XAI_API_KEY \
+                     STUDIO_BASE_URL STUDIO_OUTBOUND_SECRET STUDIO_INBOUND_SECRET STUDIO_INBOUND_SECRET_PREVIOUS; do
               printf '%s=%s\n' "$k" "${!k}"
             done
           } > app.env
