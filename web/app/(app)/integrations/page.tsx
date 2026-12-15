@@ -1,7 +1,7 @@
 import { RefreshCw, Link2, ChevronDown } from "lucide-react";
 import { googleConfig, redirectUri, tiktokConfig } from "../../../lib/oauth";
 import { requireUser } from "../../../lib/session";
-import { accountConnections, quotaWindows, CONN_LABEL, CONN_TONE, PROVIDER_JOBS, type AccountConnection } from "../../../lib/data/integrations";
+import { accountConnections, jobStatuses, jobHealth, cadenceText, quotaWindows, CONN_LABEL, CONN_TONE, JOB_HEALTH_LABEL, JOB_HEALTH_TONE, PROVIDER_JOBS, type AccountConnection, type JobStatus } from "../../../lib/data/integrations";
 import { PLATFORM_LABEL, ago, fmtDate, fmtInt } from "../../../lib/format";
 import { Badge, Card, CardHeader, Notice, PageHeader, Progress, buttonCls } from "../../../components/ui";
 import { PlatformIcon } from "../../../components/platform";
@@ -23,15 +23,15 @@ const MESSAGES: Record<string, string> = {
 const OAUTH: Record<string, "tiktok" | "google" | null> = { instagram: null, tiktok: "tiktok", youtube: "google" };
 const NOTE: Record<string, string> = {
   instagram: "Media, insights and account totals via the Instagram API. Hourly for the newest 50 posts, daily for 200, full catalog daily.",
-  tiktok: "Profile stats and public counters per video via the Display API, every 6 hours.",
-  youtube: "Channel, uploads and daily Analytics for the newest uploads, every 6 hours. Read-only.",
+  tiktok: "Profile stats and public counters per video via the Display API every 6 hours; full video catalog daily.",
+  youtube: "Channel, uploads and each video's full daily Analytics history, every 6 hours. Read-only.",
 };
 
 type SP = Promise<Record<string, string | undefined>>;
 
 export default async function IntegrationsPage({ searchParams }: { searchParams: SP }) {
   const user = await requireUser("admin");
-  const [conns, quota, sp] = await Promise.all([accountConnections(), quotaWindows(), searchParams]);
+  const [conns, quota, sp, jobs] = await Promise.all([accountConnections(), quotaWindows(), searchParams, jobStatuses()]);
   const missing = (["instagram", "tiktok", "youtube"] as const).filter((p) => !conns.some((c) => c.platform === p));
   const ready = { tiktok: !!tiktokConfig(), google: !!googleConfig() };
   const contradictions = conns.filter((c) => c.state === "awaiting_first_sync" || (c.state === "sync_failed" && c.records === 0));
@@ -63,6 +63,18 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
           </Card>
         ))}
       </div>
+      <Card>
+        <CardHeader title="Background jobs" subtitle="Each scheduled collection job and how its latest run went"
+          info="Successful: every item collected. Partial: the run finished but some items failed. Stale: no successful run within the job's schedule plus a grace period. Failed: the latest run stopped with an error." />
+        {jobs.length === 0 ? <p className="text-xs text-muted">No job runs recorded yet.</p> : (
+          <div className="scroll-area overflow-x-auto">
+            <table className="data-table min-w-[720px]">
+              <thead><tr><th>Job</th><th>Status</th><th>Runs every</th><th>Last run</th><th>Last success</th><th>Detail</th></tr></thead>
+              <tbody>{jobs.map((j) => <JobRow key={j.job} j={j} />)}</tbody>
+            </table>
+          </div>
+        )}
+      </Card>
       <Card>
         <CardHeader title="API budget (current windows)" subtitle="Usage the connectors have recorded against each platform's limits" />
         {quota.length === 0 ? <p className="text-xs text-muted">No usage recorded in the last two days.</p> : (
@@ -143,7 +155,7 @@ function AccountCard({ c, owner, oauthReady }: { c: AccountConnection; owner: bo
               <tbody>{jobRows.map((j) => (
                 <tr key={j.job} className="border-t border-line align-top">
                   <td className="py-1 pr-2 font-mono">{j.job}</td><td className="py-1 pr-2">{ago(j.lastAt)}</td>
-                  <td className="py-1 pr-2">{j.outcome === "failed" ? <span className="text-warn" title={j.error ?? ""}>failed</span> : j.outcome === "skipped" ? `skipped (${j.reason ?? "not configured"})` : j.outcome}</td>
+                  <td className="py-1 pr-2">{JOB_HEALTH_LABEL[jobHealth(j)]}{j.outcome === "partial" ? ` (${j.failures} failed)` : j.outcome === "skipped" ? ` (${j.reason ?? "not configured"})` : ""}</td>
                   <td className="py-1">{j.lastOkAt ? ago(j.lastOkAt) : "never"}{j.requestedAt && j.requestedAt > j.lastAt ? " · sync requested" : ""}</td>
                 </tr>
               ))}</tbody>
@@ -153,5 +165,21 @@ function AccountCard({ c, owner, oauthReady }: { c: AccountConnection; owner: bo
         </div>
       </details>
     </Card>
+  );
+}
+
+function JobRow({ j }: { j: JobStatus }) {
+  const h = jobHealth(j);
+  const detail = j.outcome === "failed" ? j.error : j.outcome === "partial" ? `${j.failures} item${j.failures === 1 ? "" : "s"} failed${j.errors[0] ? `: ${j.errors.join(" · ")}` : ""}`
+    : j.outcome === "skipped" ? (j.reason ?? "Not configured") : h === "stale" ? "No successful run within schedule" : "";
+  return (
+    <tr className="align-top">
+      <td className="font-mono text-xs">{j.job}</td>
+      <td><Badge tone={JOB_HEALTH_TONE[h]} dot>{JOB_HEALTH_LABEL[h]}</Badge></td>
+      <td className="text-muted">{cadenceText(j.job)}</td>
+      <td className="whitespace-nowrap text-muted" title={fmtDate(j.lastAt, true)}>{ago(j.lastAt)}</td>
+      <td className="whitespace-nowrap text-muted">{j.lastOkAt ? <span title={fmtDate(j.lastOkAt, true)}>{ago(j.lastOkAt)}</span> : "never"}</td>
+      <td className="max-w-[360px] break-words text-2xs text-muted">{detail || "—"}</td>
+    </tr>
   );
 }

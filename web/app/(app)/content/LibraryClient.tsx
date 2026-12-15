@@ -160,7 +160,7 @@ export function LibraryClient(p: Props) {
               return (
                 <li key={i.id} className={`group relative min-w-0 overflow-hidden rounded-xl border bg-card ${on ? "border-accent ring-1 ring-accent" : "border-line hover:border-line-2"}`}>
                   <Link href={`/content/${i.id}`} className="block" aria-label={caption(i).slice(0, 80)}>
-                    <Thumb src={i.thumbnailUrl} platform={i.platform} className="rounded-none ring-0" ratio="4/5" />
+                    <Thumb id={i.id} src={i.thumbnailUrl} platform={i.platform} className="rounded-none ring-0" ratio="4/5" />
                   </Link>
                   <label className={`absolute left-2 top-2 flex size-6 cursor-pointer items-center justify-center rounded-md bg-black/60 backdrop-blur ${on ? "" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"}`} title="Select to compare">
                     <input type="checkbox" checked={on} onChange={() => toggle(i.id)} className="accent-[#dc2626]" aria-label="Select for comparison" />
@@ -204,7 +204,7 @@ export function LibraryClient(p: Props) {
                     <td className="whitespace-nowrap text-muted"><span className="num">{date(i.publishedAt)}</span><span className="block text-2xs text-faint">{age(i.ageHours)} old</span></td>
                     <td>
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <Link href={`/content/${i.id}`} className="w-8 shrink-0"><Thumb src={i.thumbnailUrl} platform={i.platform} /></Link>
+                        <Link href={`/content/${i.id}`} className="w-8 shrink-0"><Thumb id={i.id} src={i.thumbnailUrl} platform={i.platform} /></Link>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 text-2xs text-faint">
                             <PlatformIcon platform={i.platform} className="size-3" /> {i.mediaKind}

@@ -39,6 +39,35 @@ export function latestValueSql(key: MetricKey, pubCol = "p.id", platformCol = "p
     ORDER BY o.observed_at DESC, o.id DESC LIMIT 1)`;
 }
 
+/** Value of one metric recorded in the same collection run (same observed_at and source) as a reference observation.
+ *  Used for ratios so numerator and denominator always come from the same reporting moment. */
+export function valueAtSql(key: MetricKey, pubCol: string, platformCol: string, atCol: string, sourceCol: string): string {
+  const name = metricNameSql(key, platformCol);
+  if (!name) return "NULL::float8";
+  return `(SELECT o.value::float8 FROM metric_observations o
+    WHERE o.publication_id = ${pubCol} AND o.metric_name = ${name} AND o.quality <> 'rejected' AND o.breakdown = '{}'::jsonb AND o.interval_start IS NULL
+      AND o.observed_at = ${atCol} AND o.source = ${sourceCol}
+      AND NOT EXISTS (SELECT 1 FROM metric_observations c WHERE c.supersedes_id = o.id)
+    ORDER BY o.id DESC LIMIT 1)`;
+}
+
+/** LATERAL join exposing one consistent snapshot per publication: the latest valid views observation plus the
+ *  interaction counts recorded in that same run. Columns: <alias>.views, .at, .source, .quality, .inter, .likes,
+ *  .comments, .shares, .saves, .eng (interactions, else likes+comments+shares+saves). Ratios must use these. */
+export function snapshotJoinSql(pubCol = "p.id", platformCol = "p.platform", alias = "s"): string {
+  const at = (k: MetricKey) => valueAtSql(k, pubCol, platformCol, "vo.observed_at", "vo.source");
+  return `LEFT JOIN LATERAL (
+    SELECT x.*, coalesce(x.inter, CASE WHEN x.likes IS NULL THEN NULL ELSE x.likes + coalesce(x.comments,0) + coalesce(x.shares,0) + coalesce(x.saves,0) END) AS eng
+    FROM (SELECT vo.value::float8 AS views, vo.observed_at AS at, vo.source::text AS source, vo.quality::text AS quality,
+                 ${at("interactions")} AS inter, ${at("likes")} AS likes, ${at("comments")} AS comments, ${at("shares")} AS shares, ${at("saves")} AS saves
+          FROM metric_observations vo
+          WHERE vo.publication_id = ${pubCol} AND vo.metric_name = ${metricNameSql("views", platformCol)} AND vo.quality <> 'rejected'
+            AND vo.interval_start IS NULL AND vo.breakdown = '{}'::jsonb
+            AND NOT EXISTS (SELECT 1 FROM metric_observations c WHERE c.supersedes_id = vo.id)
+          ORDER BY vo.observed_at DESC, vo.id DESC LIMIT 1) x
+  ) ${alias} ON true`;
+}
+
 export function metricValueText(unit: MetricMeta["unit"], v: number | null | undefined, fmt: { num: (n: number) => string; dur: (s: number) => string; pct: (n: number) => string }): string {
   if (v === null || v === undefined) return "—";
   if (unit === "ms") return fmt.dur(v / 1000);

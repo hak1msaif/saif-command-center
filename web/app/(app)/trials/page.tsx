@@ -120,7 +120,7 @@ export default async function TrialsPage({ searchParams }: { searchParams: SP })
                     <td className="num text-faint">{n + 1}</td>
                     <td>
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <Link href={`/content/${r.id}`} className="w-8 shrink-0"><Thumb src={r.thumbnailUrl} platform="instagram" /></Link>
+                        <Link href={`/content/${r.id}`} className="w-8 shrink-0"><Thumb id={r.id} src={r.thumbnailUrl} platform="instagram" /></Link>
                         <div className="min-w-0">
                           <p className="text-2xs text-faint">{fmtDate(r.publishedAt)}{r.experiment && <> · <Badge tone="info">{r.experiment}</Badge></>}</p>
                           <Link href={`/content/${r.id}`} className="line-clamp-1 max-w-[340px] text-xs hover:underline">{(r.caption || "(no caption)").replace(/\s+/g, " ")}</Link>

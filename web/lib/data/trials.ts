@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "../db";
-import { latestValueSql } from "./metrics";
+import { latestValueSql, snapshotJoinSql } from "./metrics";
 
 export interface TrialClassification {
   trials: number; firstTrial: Date | null; lastTrial: Date | null; reels: number; reelsOnGrid: number; hiddenNotTrial: number;
@@ -45,19 +45,19 @@ export async function trialRows(o: { start: Date | null; end: Date }): Promise<T
   const rows = (await db().query(
     `WITH t AS (
        SELECT p.id, left(p.caption, 300) AS caption, p.permalink, p.thumbnail_url AS "thumbnailUrl", p.published_at AS "publishedAt", p.duration_ms AS "durationMs",
-              ${latestValueSql("views")} AS views, ${latestValueSql("reach")} AS reach, ${latestValueSql("shares")} AS shares, ${latestValueSql("saves")} AS saves,
-              ${latestValueSql("interactions")} AS inter, ${latestValueSql("avgWatchMs")} AS "avgWatchMs", ${latestValueSql("skipRate")} AS "skipRate",
-              (SELECT extract(epoch FROM max(o.observed_at) - p.published_at) / 3600 FROM metric_observations o WHERE o.publication_id = p.id AND o.metric_name = 'views')::float8 AS "obsAgeH",
+              -- views, shares, saves and interactions come from one collection run, so ratios and age refer to the same moment
+              s.views, ${latestValueSql("reach")} AS reach, s.shares, s.saves, s.inter,
+              ${latestValueSql("avgWatchMs")} AS "avgWatchMs", ${latestValueSql("skipRate")} AS "skipRate",
+              (extract(epoch FROM s.at - p.published_at) / 3600)::float8 AS "obsAgeH",
               (SELECT e.experiment_code FROM trial_variations v JOIN trial_experiments e ON e.id = v.experiment_id WHERE v.publication_id = p.id LIMIT 1) AS experiment
-       FROM publications p WHERE ${w})
+       FROM publications p ${snapshotJoinSql()} WHERE ${w})
      SELECT * FROM t ORDER BY "publishedAt" DESC`,
     params,
   )).rows as TrialRow[];
   // Bucket medians come from ALL trials (not just the filtered period) so the index is stable.
   const all = (await db().query(
-    `SELECT ${latestValueSql("views")} AS views,
-            (SELECT extract(epoch FROM max(o.observed_at) - p.published_at) / 3600 FROM metric_observations o WHERE o.publication_id = p.id AND o.metric_name = 'views')::float8 AS age
-     FROM publications p WHERE p.is_trial_reel`,
+    `SELECT s.views, (extract(epoch FROM s.at - p.published_at) / 3600)::float8 AS age
+     FROM publications p ${snapshotJoinSql()} WHERE p.is_trial_reel`,
   )).rows as Array<{ views: number | null; age: number | null }>;
   const bucketOf = (h: number | null) => (h === null ? "unknown" : AGE_BUCKETS.find((b) => h < b.max)!.key);
   const medians = new Map<string, number>();
@@ -89,9 +89,9 @@ export async function experiments(): Promise<Experiment[]> {
   return Promise.all(ex.map(async (e) => {
     const vars = (await db().query(
       `SELECT v.variation_code AS code, v.publication_id AS "publicationId", left(p.caption, 160) AS caption, p.thumbnail_url AS "thumbnailUrl", p.published_at AS "publishedAt",
-              v.performance_status AS status, ${latestValueSql("views")} AS views, ${latestValueSql("shares")} AS shares, ${latestValueSql("saves")} AS saves,
-              (SELECT extract(epoch FROM max(o.observed_at) - p.published_at) / 3600 FROM metric_observations o WHERE o.publication_id = p.id AND o.metric_name = 'views')::float8 AS "obsAgeH"
-       FROM trial_variations v LEFT JOIN publications p ON p.id = v.publication_id WHERE v.experiment_id = $1 ORDER BY v.variation_code`, [e.id],
+              v.performance_status AS status, s.views, s.shares, s.saves,
+              (extract(epoch FROM s.at - p.published_at) / 3600)::float8 AS "obsAgeH"
+       FROM trial_variations v LEFT JOIN publications p ON p.id = v.publication_id ${snapshotJoinSql()} WHERE v.experiment_id = $1 ORDER BY v.variation_code`, [e.id],
     )).rows;
     const orig = (await db().query(
       `SELECT p.id, left(p.caption, 160) AS caption, ${latestValueSql("views")} AS views FROM publications p

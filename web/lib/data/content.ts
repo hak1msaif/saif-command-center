@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import type { Platform } from "../context";
-import { METRICS, type MetricKey, latestValueSql } from "./metrics";
+import { METRICS, type MetricKey, latestValueSql, snapshotJoinSql } from "./metrics";
 
 export type SortKey = "published" | MetricKey | "engagementRate" | "viewsPerDay";
 export const SORTS: Array<{ key: SortKey; label: string }> = [
@@ -32,7 +32,8 @@ export interface ContentItem {
   caption: string | null; title: string | null; permalink: string | null; publishedAt: Date | null; thumbnailUrl: string | null;
   thumbnailExpiresAt: Date | null; durationMs: number | null; pillar: string | null; masterCode: string | null;
   values: Partial<Record<MetricKey, number | null>>;
-  engagementRate: number | null; viewsPerDay: number | null; ageHours: number | null;
+  /** Ratios use counts from the same collection run as the views figure (viewsObservedAt). */
+  engagementRate: number | null; sharesPer1k: number | null; savesPer1k: number | null; viewsPerDay: number | null; ageHours: number | null;
   viewsQuality: string | null; viewsObservedAt: Date | null; viewsSource: string | null; observations: number;
 }
 
@@ -83,14 +84,11 @@ export async function contentLibrary(f: ContentFilter): Promise<{ items: Content
       ${paged ? `ORDER BY p.published_at ${dir} NULLS LAST ${lim}` : ""}
     ), v AS (
       SELECT b.*, ${VALUE_COLS},
-        vo.quality AS "viewsQuality", vo.observed_at AS "viewsObservedAt", vo.source::text AS "viewsSource",
+        vo.quality AS "viewsQuality", vo.at AS "viewsObservedAt", vo.source AS "viewsSource",
+        vo.views AS "snapViews", vo.eng AS "snapEng", vo.shares AS "snapShares", vo.saves AS "snapSaves",
         (SELECT count(*)::int FROM metric_observations oc WHERE oc.publication_id = b.id) AS observations
       FROM base b
-      LEFT JOIN LATERAL (
-        SELECT o.quality::text AS quality, o.observed_at, o.source FROM metric_observations o
-        WHERE o.publication_id = b.id AND o.metric_name = (CASE b.platform::text WHEN 'youtube' THEN 'data_viewCount' ELSE 'views' END)
-          AND o.quality <> 'rejected' AND o.interval_start IS NULL ORDER BY o.observed_at DESC, o.id DESC LIMIT 1
-      ) vo ON true
+      ${snapshotJoinSql("b.id", "b.platform", "vo")}
     ), e AS (
       SELECT v.*,
         coalesce(v."interactions", CASE WHEN v."likes" IS NULL THEN NULL ELSE v."likes" + coalesce(v."comments",0) + coalesce(v."shares",0) + coalesce(v."saves",0) END) AS eng,
@@ -99,8 +97,10 @@ export async function contentLibrary(f: ContentFilter): Promise<{ items: Content
       FROM v ${minViews}
     )
     SELECT e.*, e.eng AS "interactionsResolved",
-      CASE WHEN e."views" > 0 AND e.eng IS NOT NULL THEN e.eng / e."views" * 100 END AS "engagementRate",
-      CASE WHEN e."views" IS NOT NULL AND e."ageAtObs" > 0 THEN e."views" / greatest(e."ageAtObs" / 24.0, 1) END AS "viewsPerDay"
+      CASE WHEN e."snapViews" > 0 AND e."snapEng" IS NOT NULL THEN e."snapEng" / e."snapViews" * 100 END AS "engagementRate",
+      CASE WHEN e."snapViews" > 0 AND e."snapShares" IS NOT NULL THEN e."snapShares" / e."snapViews" * 1000 END AS "sharesPer1k",
+      CASE WHEN e."snapViews" > 0 AND e."snapSaves" IS NOT NULL THEN e."snapSaves" / e."snapViews" * 1000 END AS "savesPer1k",
+      CASE WHEN e."snapViews" IS NOT NULL AND e."ageAtObs" > 0 THEN e."snapViews" / greatest(e."ageAtObs" / 24.0, 1) END AS "viewsPerDay"
     FROM e ORDER BY ${sortExpr} ${paged ? "" : lim}`;
   const rows = (await db().query(sql, params)).rows;
   const items: ContentItem[] = rows.map((r) => {
@@ -110,7 +110,7 @@ export async function contentLibrary(f: ContentFilter): Promise<{ items: Content
     return {
       id: r.id, platform: r.platform, handle: r.handle, mediaKind: r.mediaKind, productType: r.productType, isTrialReel: r.isTrialReel, gridVisible: r.gridVisible,
       caption: r.caption, title: r.title, permalink: r.permalink, publishedAt: r.publishedAt, thumbnailUrl: r.thumbnailUrl, thumbnailExpiresAt: r.thumbnailExpiresAt,
-      durationMs: r.durationMs, pillar: r.pillar, masterCode: r.masterCode, values, engagementRate: r.engagementRate, viewsPerDay: r.viewsPerDay,
+      durationMs: r.durationMs, pillar: r.pillar, masterCode: r.masterCode, values, engagementRate: r.engagementRate, sharesPer1k: r.sharesPer1k, savesPer1k: r.savesPer1k, viewsPerDay: r.viewsPerDay,
       ageHours: r.ageHours, viewsQuality: r.viewsQuality, viewsObservedAt: r.viewsObservedAt, viewsSource: r.viewsSource, observations: r.observations,
     };
   });

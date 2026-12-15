@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "../db";
 import type { Platform } from "../context";
 import { contentLibrary, type ContentItem } from "./content";
+import { valueAtSql } from "./metrics";
 
 export interface ObsRow { metric: string; value: number; observedAt: Date; quality: string; source: string; kind: string; intervalStart: Date | null; intervalEnd: Date | null; breakdown: Record<string, string> }
 
@@ -60,20 +61,23 @@ export async function peerStats(item: ContentItem): Promise<PeerStats | null> {
   const ageFrom = age * 0.7, ageTo = age * 1.3 + 1;
   const r = (await db().query(
     `WITH lv AS (
-       SELECT p.id, vr.views
+       SELECT p.id, p.platform, vr.views, vr.at, vr.source
        FROM publications p
-       JOIN LATERAL (SELECT o.value::float8 AS views FROM metric_observations o
+       JOIN LATERAL (SELECT o.value::float8 AS views, o.observed_at AS at, o.source FROM metric_observations o
           WHERE o.publication_id = p.id AND o.metric_name = (CASE p.platform::text WHEN 'youtube' THEN 'data_viewCount' ELSE 'views' END)
-            AND o.interval_start IS NULL AND o.quality <> 'rejected'
+            AND o.interval_start IS NULL AND o.quality <> 'rejected' AND o.breakdown = '{}'::jsonb
+            AND NOT EXISTS (SELECT 1 FROM metric_observations c WHERE c.supersedes_id = o.id)
             AND extract(epoch FROM o.observed_at - p.published_at) / 3600 BETWEEN $3 AND $4
           ORDER BY o.observed_at DESC LIMIT 1) vr ON true
        WHERE p.platform = $1::platform AND p.is_trial_reel = $2 AND p.id <> $5),
      peers AS (
+       -- every peer value comes from the same collection run as its age-matched views figure
        SELECT lv.id, lv.views,
-         (SELECT value::float8 FROM metric_observations o WHERE o.publication_id = lv.id AND o.metric_name IN ('total_interactions') AND o.interval_start IS NULL ORDER BY observed_at DESC LIMIT 1) AS inter,
-         (SELECT value::float8 FROM metric_observations o WHERE o.publication_id = lv.id AND o.metric_name = 'shares' AND o.interval_start IS NULL ORDER BY observed_at DESC LIMIT 1) AS shares,
-         (SELECT value::float8 FROM metric_observations o WHERE o.publication_id = lv.id AND o.metric_name = 'saved' AND o.interval_start IS NULL ORDER BY observed_at DESC LIMIT 1) AS saves,
-         (SELECT value::float8 FROM metric_observations o WHERE o.publication_id = lv.id AND o.metric_name = 'ig_reels_avg_watch_time' ORDER BY observed_at DESC LIMIT 1) AS avgwatch
+         coalesce(${valueAtSql("interactions", "lv.id", "lv.platform", "lv.at", "lv.source")},
+                  ${valueAtSql("likes", "lv.id", "lv.platform", "lv.at", "lv.source")} + coalesce(${valueAtSql("comments", "lv.id", "lv.platform", "lv.at", "lv.source")}, 0)) AS inter,
+         ${valueAtSql("shares", "lv.id", "lv.platform", "lv.at", "lv.source")} AS shares,
+         ${valueAtSql("saves", "lv.id", "lv.platform", "lv.at", "lv.source")} AS saves,
+         ${valueAtSql("avgWatchMs", "lv.id", "lv.platform", "lv.at", "lv.source")} AS avgwatch
        FROM lv WHERE lv.views > 0)
      SELECT count(*)::int AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY views)::float8 AS "medianViews",
        percentile_cont(0.5) WITHIN GROUP (ORDER BY inter / views * 100)::float8 AS "medianEngRate",
