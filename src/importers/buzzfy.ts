@@ -6,6 +6,8 @@
  *   ig_post_insights.csv       per-post insights for the newest posts
  *   ig_account_30d.csv         30-day account totals with follower / content-type splits
  *   ig_follower_growth_90d.csv daily follows (unfollows only from 2026-11-13)
+ *   ig_audience.csv            (optional) follower / engaged demographics; "reached" is skipped (not in Meta's docs)
+ *   ig_best_times.csv          (optional) average followers online per hour, America/New_York
  *
  * Rules:
  *   - Every value is an observation stamped with the pull time and source 'buzzfy'. Nothing is back-dated to
@@ -43,6 +45,8 @@ export interface BuzzfyImportSummary {
   observations: { inserted: number; duplicates: number; provisional: number; suspect: number };
   hiddenFromGrid: number;
   likeCommentDisagreements: number;
+  /** views=0 on a post that had reach: Instagram had no views metric for it yet, so stored as missing */
+  zeroViewsTreatedAsMissing: number;
   unmapped: string[];
   rejectedRows: string[];
 }
@@ -50,6 +54,8 @@ export interface BuzzfyImportSummary {
 type Row = Record<string, string>;
 
 const FILES = ["ig_posts.csv", "ig_post_insights.csv", "ig_account_30d.csv", "ig_follower_growth_90d.csv"] as const;
+/** Added in the full export; imported when present. */
+const OPTIONAL_FILES = ["ig_audience.csv", "ig_best_times.csv"] as const;
 const PROVIDER_DETAIL = "buzzfy connector → Instagram Graph API";
 
 /** Strict non-negative number parser. Empty → null (missing). Garbage → throws. */
@@ -116,9 +122,18 @@ function dayStart(d: string): Date {
 }
 
 export async function importBuzzfyInstagram(db: pg.ClientBase, o: BuzzfyImportOptions): Promise<BuzzfyImportSummary> {
-  const files = Object.fromEntries(await Promise.all(FILES.map(async (f) => [f, await readCsv(o.dir, f)] as const)));
+  const files: Record<string, { rows: Row[]; raw: Buffer }> = Object.fromEntries(
+    await Promise.all(FILES.map(async (f) => [f, await readCsv(o.dir, f)] as const)),
+  );
+  for (const f of OPTIONAL_FILES) {
+    try {
+      files[f] = await readCsv(o.dir, f);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+  }
   const hash = createHash("sha256");
-  for (const f of FILES) hash.update(f).update(files[f]!.raw);
+  for (const f of [...FILES, ...OPTIONAL_FILES]) if (files[f]) hash.update(f).update(files[f]!.raw);
   const sha = hash.digest("hex");
 
   const summary: BuzzfyImportSummary = {
@@ -129,6 +144,7 @@ export async function importBuzzfyInstagram(db: pg.ClientBase, o: BuzzfyImportOp
     observations: { inserted: 0, duplicates: 0, provisional: 0, suspect: 0 },
     hiddenFromGrid: 0,
     likeCommentDisagreements: 0,
+    zeroViewsTreatedAsMissing: 0,
     unmapped: [],
     rejectedRows: [],
   };
@@ -173,8 +189,9 @@ export async function importBuzzfyInstagram(db: pg.ClientBase, o: BuzzfyImportOp
       breakdown?: Record<string, string>;
       quality?: string;
       detail?: string;
+      allowUnverified?: boolean;
     }): Promise<number | null> => {
-      const def = assertSupported("instagram", "instagram_login", p.metric);
+      const def = assertSupported("instagram", "instagram_login", p.metric, undefined, { allowUnverified: p.allowUnverified });
       const key = observationDedupeKey({
         platform: "instagram",
         socialAccountId: accountId,
@@ -248,9 +265,14 @@ export async function importBuzzfyInstagram(db: pg.ClientBase, o: BuzzfyImportOp
       }
       const quality = r.provisional === "true" ? "provisional" : "ok";
       insightLikes.set(r.id!, { likes: num(r.likes, "likes"), comments: num(r.comments, "comments") });
+      const reach = num(r.reach, "reach");
       for (const m of POST_INSIGHT_MAP) {
         const v = num(r[m.col], m.col);
         if (v === null) continue;
+        if (m.col === "views" && v === 0 && reach !== null && reach > 0) {
+          summary.zeroViewsTreatedAsMissing++;
+          continue;
+        }
         await insertObs({ publicationId: pid, metric: m.metric, value: v * (m.scale ?? 1), observedAt: o.pulledAt, quality });
       }
     }
@@ -264,7 +286,7 @@ export async function importBuzzfyInstagram(db: pg.ClientBase, o: BuzzfyImportOp
         const v = num(r[metric], metric);
         if (v === null) continue;
         if (ins && ins[metric] !== null && ins[metric] !== v) summary.likeCommentDisagreements++;
-        if (ins) continue; // the insights endpoint value is already stored for this post
+        if (ins && ins[metric] !== null) continue; // the insights endpoint value is already stored for this post
         await insertObs({ publicationId: pid, metric, value: v, observedAt: o.pulledAt, detail: `${PROVIDER_DETAIL} (media fields)` });
       }
     }
@@ -320,13 +342,56 @@ export async function importBuzzfyInstagram(db: pg.ClientBase, o: BuzzfyImportOp
       }
     }
 
+    // 6. Audience demographics (optional file)
+    const pulledDay = new Date(Date.UTC(o.pulledAt.getUTCFullYear(), o.pulledAt.getUTCMonth(), o.pulledAt.getUTCDate()));
+    const AUDIENCE: Record<string, { metric: string; start: (t: Date) => Date }> = {
+      "followers|last_90_days": { metric: "account_follower_demographics", start: (t) => new Date(t.getTime() - 90 * 86_400_000) },
+      "engaged|this_month": { metric: "account_engaged_audience_demographics", start: (t) => new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), 1)) },
+    };
+    const skippedAudiences = new Set<string>();
+    for (const r of files["ig_audience.csv"]?.rows ?? []) {
+      const a = AUDIENCE[`${r.audience}|${r.timeframe}`];
+      if (!a) {
+        skippedAudiences.add(`ig_audience.${r.audience}/${r.timeframe}`);
+        continue;
+      }
+      const accounts = num(r.accounts, "accounts");
+      const share = num(r.share_pct, "share_pct");
+      // Prefer the raw account count (what the API returns). Gender rows only carry a share, stored as such.
+      const [value, measure] = accounts !== null ? [accounts, "accounts"] : share !== null ? [share, "share_pct"] : [null, ""];
+      if (value === null) continue;
+      await insertObs({
+        publicationId: null, metric: a.metric, value, observedAt: o.pulledAt, intervalStart: a.start(pulledDay), intervalEnd: o.pulledAt,
+        breakdown: { [r.dimension!]: r.value!, measure, timeframe: r.timeframe! },
+        detail: `${PROVIDER_DETAIL}; top values only (Instagram returns top 45; export holds top 20 cities/countries)`,
+      });
+    }
+    summary.unmapped.push(...skippedAudiences);
+
+    // 7. Followers online by hour (optional file). A 26-day average computed by Buzzfy → quality 'estimated'.
+    const bt = files["ig_best_times.csv"]?.rows ?? [];
+    if (bt.length) summary.unmapped.push("ig_best_times.own_grid_posts/own_grid_avg_reach (derived from 3 posts)");
+    for (const r of bt) {
+      const v = num(r.avg_followers_online_26d, "avg_followers_online_26d");
+      if (v === null) continue;
+      await insertObs({
+        publicationId: null, metric: "account_online_followers", value: v, observedAt: o.pulledAt,
+        intervalStart: new Date(pulledDay.getTime() - 26 * 86_400_000), intervalEnd: o.pulledAt,
+        breakdown: { hour_local: r.hour_local!, timezone: r.timezone! }, quality: "estimated", allowUnverified: true,
+        detail: `${PROVIDER_DETAIL}; Buzzfy 26-day average of online_followers`,
+      });
+    }
+
     const total = Object.values(files).reduce((n, f) => n + f.rows.length, 0);
     await db.query(
       `UPDATE import_batches SET status='committed', committed_at=now(), rows_total=$2, rows_committed=$3, rows_rejected=$4, notes=$5
        WHERE id=$1`,
       [
         summary.batchId, total, total - summary.rejectedRows.length, summary.rejectedRows.length,
-        JSON.stringify({ unmapped: summary.unmapped, rejected: summary.rejectedRows, likeCommentDisagreements: summary.likeCommentDisagreements }),
+        JSON.stringify({
+          unmapped: summary.unmapped, rejected: summary.rejectedRows,
+          likeCommentDisagreements: summary.likeCommentDisagreements, zeroViewsTreatedAsMissing: summary.zeroViewsTreatedAsMissing,
+        }),
       ],
     );
     await db.query(

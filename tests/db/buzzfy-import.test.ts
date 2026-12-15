@@ -1,3 +1,5 @@
+import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -18,14 +20,15 @@ describe("Buzzfy Instagram import", () => {
   it("imports publications with provenance and a placeholder account id", async () => {
     first = await importBuzzfyInstagram(db, { dir, handle: "hak1msaif", pulledAt, unreliableDays: { from: "2026-11-02", to: "2026-11-11" } });
     expect(first.skipped).toBe(false);
-    expect(first.publications).toEqual({ inserted: 4, updated: 0 });
-    expect(first.hiddenFromGrid).toBe(2);
+    expect(first.publications).toEqual({ inserted: 6, updated: 0 });
+    expect(first.hiddenFromGrid).toBe(3);
     expect(first.rejectedRows).toEqual([]);
     const [acct] = await q("SELECT platform_account_id, id_is_placeholder, account_type FROM social_accounts");
     expect(acct).toEqual({ platform_account_id: "handle:hak1msaif", id_is_placeholder: true, account_type: "creator" });
     const pubs = await q("SELECT platform_media_id, media_kind, profile_grid_visible, is_trial_reel FROM publications ORDER BY platform_media_id");
     expect(pubs.map((p) => [p.platform_media_id, p.media_kind, p.profile_grid_visible, p.is_trial_reel])).toEqual([
       ["111", "reel", true, false], ["222", "reel", false, false], ["333", "carousel", null, false], ["444", "reel", false, false],
+      ["555", "carousel", null, false], ["666", "reel", false, false],
     ]);
   });
 
@@ -49,6 +52,31 @@ describe("Buzzfy Instagram import", () => {
     expect(get("111", "likes")!.v).toBe(860); // insights value wins over post list
     expect(rows.every((r) => r.observed_at.toISOString() === pulledAt.toISOString())).toBe(true);
     expect(first.likeCommentDisagreements).toBe(1);
+  });
+
+  it("treats views=0 with real reach as missing, and falls back to post-list counters when insights are empty", async () => {
+    expect(first.zeroViewsTreatedAsMissing).toBe(1);
+    const rows = await q(`SELECT p.platform_media_id AS id, o.metric_name, o.value::float AS v FROM metric_observations o
+                          JOIN publications p ON p.id=o.publication_id WHERE p.platform_media_id IN ('555','666') ORDER BY 1,2`);
+    expect(rows.find((r) => r.id === "555" && r.metric_name === "views")).toBeUndefined();
+    expect(rows.find((r) => r.id === "555" && r.metric_name === "reach")!.v).toBe(10968);
+    expect(rows.filter((r) => r.id === "666")).toEqual([
+      { id: "666", metric_name: "comments", v: 1 }, { id: "666", metric_name: "likes", v: 7 },
+    ]);
+  });
+
+  it("imports follower and engaged demographics, skips 'reached', and stores online followers as estimated", async () => {
+    const rows = await q(`SELECT metric_name, breakdown, value::float AS v, quality, to_char(interval_start,'YYYY-MM-DD') AS s
+                          FROM metric_observations WHERE metric_name IN ('account_follower_demographics','account_engaged_audience_demographics','account_online_followers')
+                          ORDER BY metric_name, v`);
+    expect(rows).toEqual([
+      { metric_name: "account_engaged_audience_demographics", breakdown: { city: "New York", measure: "accounts", timeframe: "this_month" }, v: 1063, quality: "ok", s: "2026-12-01" },
+      { metric_name: "account_follower_demographics", breakdown: { gender: "male", measure: "share_pct", timeframe: "last_90_days" }, v: 65.2, quality: "ok", s: "2026-09-16" },
+      { metric_name: "account_follower_demographics", breakdown: { age: "18-24", measure: "accounts", timeframe: "last_90_days" }, v: 14614, quality: "ok", s: "2026-09-16" },
+      { metric_name: "account_online_followers", breakdown: { hour_local: "00:00", timezone: "America/New_York" }, v: 10534, quality: "estimated", s: "2026-11-19" },
+      { metric_name: "account_online_followers", breakdown: { hour_local: "18:00", timezone: "America/New_York" }, v: 13876, quality: "estimated", s: "2026-11-19" },
+    ]);
+    expect(first.unmapped).toContain("ig_audience.reached/this_month");
   });
 
   it("does not import Buzzfy-derived rates and reports unmapped account fields", async () => {
@@ -82,6 +110,20 @@ describe("Buzzfy Instagram import", () => {
     expect(n).toBe(2);
   });
 
+  it("a newer pull adds new post snapshots but never duplicates interval data", async () => {
+    const dir2 = await mkdtemp(join(tmpdir(), "buzzfy-"));
+    await cp(dir, dir2, { recursive: true });
+    const ins = await readFile(join(dir2, "ig_post_insights.csv"), "utf8");
+    await writeFile(join(dir2, "ig_post_insights.csv"), ins.replace("111,2026-12-14T23:35:26Z,true,15791,25936", "111,2026-12-14T23:35:26Z,true,16000,27000"));
+    const later = await importBuzzfyInstagram(db, { dir: dir2, handle: "hak1msaif", pulledAt: new Date("2026-12-15T08:30:00Z") });
+    expect(later.skipped).toBe(false);
+    expect(later.publications).toEqual({ inserted: 0, updated: 6 });
+    const [{ n }] = await q("SELECT count(*)::int AS n FROM metric_observations WHERE metric_name='account_follows_and_unfollows'");
+    expect(n).toBe(6);
+    const [{ snaps }] = await q("SELECT count(DISTINCT observed_at)::int AS snaps FROM metric_observations o JOIN publications p ON p.id=o.publication_id WHERE p.platform_media_id='111' AND metric_name='views'");
+    expect(snaps).toBe(2);
+  });
+
   it("is idempotent: the same files import once", async () => {
     const before = await q("SELECT count(*)::int AS n FROM metric_observations");
     const again = await importBuzzfyInstagram(db, { dir, handle: "hak1msaif", pulledAt });
@@ -89,8 +131,8 @@ describe("Buzzfy Instagram import", () => {
     expect(again.batchId).toBe(first.batchId);
     const after = await q("SELECT count(*)::int AS n FROM metric_observations");
     expect(after[0].n).toBe(before[0].n);
-    const [b] = await q("SELECT status, rows_rejected FROM import_batches");
-    expect(b).toEqual({ status: "committed", rows_rejected: 0 });
+    const batches = await q("SELECT status, rows_rejected FROM import_batches");
+    expect(batches.every((b) => b.status === "committed" && b.rows_rejected === 0)).toBe(true);
   });
 
   it("parses numbers strictly", () => {

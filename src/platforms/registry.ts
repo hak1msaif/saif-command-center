@@ -122,6 +122,11 @@ export const METRICS: MetricDefinition[] = [
     nativeName: "engaged_audience_demographics",
   },
   {
+    ...ig("account_online_followers", [], "distribution", "Followers online by hour (lifetime period, last 30 days only). Listed in the insights limitations, not the metrics table.", { scope: "account", sourceDocUrl: IG_USER_DOC }),
+    nativeName: "online_followers",
+    evidence: "unverified",
+  },
+  {
     ...ig("account_followers_count", [], "gauge", "followers_count field on the IG User node.", { scope: "account", sourceDocUrl: "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/get-started" }),
     nativeName: "followers_count",
   },
