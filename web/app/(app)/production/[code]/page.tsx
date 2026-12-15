@@ -10,7 +10,8 @@ import {
 import { PLATFORM_LABEL, fmtDate, fmtDuration } from "../../../../lib/format";
 import { Badge, Card, CardHeader, Notice, PageHeader, buttonCls, cx } from "../../../../components/ui";
 import { Field, PriorityBadge, StateBadge, areaCls, inputCls, isOverdue } from "../../../../components/production";
-import { addComment, addTake, decideScript, endRecording, moveContent, resolveComment, setPreferredTake, startRecording, updateBrief } from "../actions";
+import { addComment, addTake, decideScript, endRecording, linkTakeFootage, moveContent, resolveComment, setPreferredTake, startRecording, updateBrief } from "../actions";
+import { driveViewUrl } from "../../../../lib/drive";
 
 type Params = Promise<{ code: string }>;
 type SP = Promise<Record<string, string | undefined>>;
@@ -30,6 +31,8 @@ export default async function ContentRecordPage({ params, searchParams }: { para
   const canEdit = !!user && (user.role === "owner" || user.role === "admin");
   const isOwner = user?.role === "owner";
   const state = mc.state as ContentState | null;
+  // Footage links can change only until editing starts.
+  const linkOpen = !state || idx(state) <= idx("raw_footage_uploaded");
   const workflow = mc.workflow as Workflow;
   const current = scripts.find((s) => s.id === mc.current_script_id) ?? null;
   const currentApproved = !!current && current.decision === "approved";
@@ -57,7 +60,8 @@ export default async function ContentRecordPage({ params, searchParams }: { para
     : sp.saved === "brief" ? <Notice tone="good">Brief saved.</Notice>
     : sp.created ? <Notice tone="good">Created {code}. Fill in the brief, then request a script.</Notice>
     : sp.recording === "started" ? <Notice tone="good">Recording session started on script version {current?.version ?? "none"}.</Notice>
-    : sp.recording === "ended" ? <Notice tone="info">Recording session ended. The item moves to Raw footage uploaded once a take's file is uploaded.</Notice>
+    : sp.recording === "ended" ? <Notice tone="info">Recording session ended. Link each take&apos;s file from Google Drive, then move the item to Raw footage uploaded.</Notice>
+    : sp.footage === "linked" ? <Notice tone="good">Footage linked from Google Drive.</Notice>
     : null;
 
   return (
@@ -201,7 +205,7 @@ export default async function ContentRecordPage({ params, searchParams }: { para
 
           <Card>
             <CardHeader title={<span id="recording">Recording</span>} subtitle={`${sessions.length} session${sessions.length === 1 ? "" : "s"} · ${takes.length} take${takes.length === 1 ? "" : "s"}`} />
-            <Notice tone="info">Footage storage isn&apos;t connected yet, so files can&apos;t be uploaded here. You can log takes by name now; their files attach once storage is approved, and only then can the item move to Raw footage uploaded.</Notice>
+            <Notice tone="info">Footage stays in the shared Google Drive folder; nothing is uploaded here. Paste each take&apos;s Drive file link. Links are stored as given and aren&apos;t checked yet: SAIF Studio confirms the file when it reads it. Once a take has a link, the item can move to Raw footage uploaded.</Notice>
             <div className="mt-3 flex flex-wrap gap-2">
               {canEdit && state && RECORDING.has(state) && !openSession && (
                 <form action={startRecording} className="flex flex-wrap items-end gap-2">
@@ -229,7 +233,7 @@ export default async function ContentRecordPage({ params, searchParams }: { para
                 <tbody>{takes.map((t) => (
                   <tr key={t.id}>
                     <td className="font-medium text-ink">{t.name}</td><td>{t.kind === "broll" ? "B-roll" : t.kind}</td>
-                    <td>{t.assetId ? "Uploaded" : <span className="text-faint">Not uploaded</span>}</td><td className="max-w-64 truncate">{t.notes ?? ""}</td>
+                    <td><TakeFile t={t} code={code} canEdit={canEdit && linkOpen} /></td><td className="max-w-64 truncate">{t.notes ?? ""}</td>
                     <td>{canEdit ? (
                       <form action={setPreferredTake}><input type="hidden" name="code" value={code} /><input type="hidden" name="id" value={t.id} /><input type="hidden" name="on" value={t.preferred ? "0" : "1"} />
                         <button className={cx("inline-flex items-center gap-1", t.preferred ? "text-warn" : "text-faint hover:text-muted")} aria-pressed={t.preferred}><Star className={cx("size-3.5", t.preferred && "fill-current")} />{t.preferred ? "Preferred" : "Mark"}</button>
@@ -245,6 +249,7 @@ export default async function ContentRecordPage({ params, searchParams }: { para
                 <Field label="Kind"><select name="kind" className={inputCls}><option value="main">Main</option><option value="broll">B-roll</option><option value="supplemental">Supplemental</option></select></Field>
                 <Field label="Notes"><input name="notes" maxLength={1000} className={inputCls} /></Field>
                 <button className={buttonCls("secondary")}>Log take</button>
+                {linkOpen && <Field label="Google Drive file link (optional)" className="md:col-span-3"><input name="link" type="url" maxLength={2000} placeholder="https://drive.google.com/file/d/…/view" className={inputCls} /></Field>}
               </form>
             )}
           </Card>
@@ -330,6 +335,30 @@ function CommentRow({ c, code, canEdit }: { c: { id: string; body: string; who: 
           <button className="text-2xs text-muted underline hover:text-ink">{c.resolvedAt ? "Reopen" : "Resolve"}</button>
         </form>
       )}
+    </div>
+  );
+}
+
+type TakeRow = { id: string; name: string; assetId: string | null; storageUri: string | null; sha256: string | null; assetVersion: number | null };
+
+/** A take's footage: its Drive link (and whether it was checked), or a box to paste one. */
+function TakeFile({ t, code, canEdit }: { t: TakeRow; code: string; canEdit: boolean }) {
+  const url = driveViewUrl(t.storageUri);
+  const form = (label: string) => (
+    <form action={linkTakeFootage} className="flex items-center gap-1">
+      <input type="hidden" name="code" value={code} /><input type="hidden" name="id" value={t.id} />
+      <input name="link" type="url" required maxLength={2000} placeholder="Drive file link" aria-label={`Google Drive link for ${t.name}`} className={cx(inputCls, "h-7 w-44 text-xs")} />
+      <button className={buttonCls("secondary")}>{label}</button>
+    </form>
+  );
+  if (!t.assetId) return canEdit ? form("Attach") : <span className="text-faint">No file yet</span>;
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="flex flex-wrap items-center gap-1.5">
+        {url ? <a href={url} target="_blank" rel="noreferrer noopener" className="text-accent hover:underline">Drive file</a> : <span>Stored file</span>}
+        {t.sha256 ? <Badge tone="good">Checked</Badge> : <Badge tone="neutral">Not checked yet</Badge>}
+      </span>
+      {canEdit && <details><summary className="cursor-pointer text-faint hover:text-muted">Change link</summary><div className="mt-1">{form("Replace")}</div></details>}
     </div>
   );
 }
