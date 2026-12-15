@@ -3,7 +3,7 @@ name: Deploy
 # Runs on every push to main, or by hand from the Actions tab.
 on:
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-dl6eya]  # TEMP: first deploy from the setup branch; remove before merging
   workflow_dispatch:
 
 concurrency: { group: deploy-production, cancel-in-progress: false }
