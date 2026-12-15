@@ -83,16 +83,22 @@ const JOBS: Job[] = [
   },
 ];
 
-/** Last successful/attempted run per job, persisted so restarts don't re-run everything at once. */
-async function lastRun(name: string): Promise<Date | null> {
-  const r = await pool.query("SELECT max(created_at) AS t FROM system_logs WHERE service='worker' AND context->>'job'=$1 AND message IN ('job done','job failed','job skipped')", [name]);
-  return r.rows[0].t;
+/** Whether a job is due. Runs are persisted in system_logs so restarts don't re-run everything; a job that was
+ *  skipped (not configured / not connected yet) is re-checked every 5 minutes so a new sign-in is picked up quickly. */
+async function isDue(job: Job): Promise<boolean> {
+  const r = await pool.query(
+    `SELECT created_at, message FROM system_logs WHERE service='worker' AND context->>'job'=$1
+       AND message IN ('job done','job failed','job skipped') ORDER BY created_at DESC LIMIT 1`, [job.name],
+  );
+  const last = r.rows[0];
+  if (!last) return true;
+  const ageMs = Date.now() - new Date(last.created_at).getTime();
+  return ageMs >= (last.message === "job skipped" ? 5 * 60_000 : job.everyMin * 60_000 - 30_000);
 }
 
 async function tick() {
   for (const job of JOBS) {
-    const last = await lastRun(job.name);
-    if (last && Date.now() - last.getTime() < job.everyMin * 60_000 - 30_000) continue;
+    if (!(await isDue(job))) continue;
     const db = await pool.connect();
     try {
       const got = await db.query("SELECT pg_try_advisory_lock($1) AS ok", [job.lockId]);
