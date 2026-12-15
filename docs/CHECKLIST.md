@@ -15,6 +15,7 @@ Updated 2026-12-15. "Completed" means implemented **and** covered by passing tes
 - [x] Token encryption (AES-256-GCM) and secret redaction — src/security/crypto.ts
 - [x] Publish job hashing / idempotency / Trial Reel options — src/publishing/jobHash.ts
 - [x] Code pushed to github.com/hak1msaif/saif-command-center
+- [x] Owner-confirmed Trial Reel tagging (1,425 hidden Reels marked, audited) — src/importers/trialReels.ts, `npm run confirm:trials`
 - [x] Buzzfy Instagram historical importer (600 posts, 100 with insights, 30-day account totals, 90-day follower growth; idempotent; suspect days flagged) — src/importers/buzzfy.ts, `npm run import:buzzfy`
 
 ## In progress

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { importBuzzfyInstagram, num } from "../../src/importers/buzzfy.js";
+import { confirmHiddenReelsAsTrials } from "../../src/importers/trialReels.js";
 import { freshDb } from "./helpers.js";
 
 const dir = join(import.meta.dirname, "..", "fixtures", "buzzfy");
@@ -133,6 +134,23 @@ describe("Buzzfy Instagram import", () => {
     expect(after[0].n).toBe(before[0].n);
     const batches = await q("SELECT status, rows_rejected FROM import_batches");
     expect(batches.every((b) => b.status === "committed" && b.rows_rejected === 0)).toBe(true);
+  });
+
+  it("marks owner-confirmed hidden Reels as Trial Reels, only after Trial Reels existed, and audits it", async () => {
+    const r = await confirmHiddenReelsAsTrials(db, { socialAccountId: first.accountId, confirmedBy: "owner, 2026-12-15", note: "test" });
+    expect(r).toEqual({ marked: 2, alreadyMarked: 0, tooEarly: 1 });
+    const rows = await q("SELECT platform_media_id AS id, is_trial_reel FROM publications WHERE media_kind='reel' ORDER BY 1");
+    expect(rows).toEqual([
+      { id: "111", is_trial_reel: false }, // on grid
+      { id: "222", is_trial_reel: true },
+      { id: "444", is_trial_reel: true },
+      { id: "666", is_trial_reel: false }, // 2021, before Trial Reels existed
+    ]);
+    const again = await confirmHiddenReelsAsTrials(db, { socialAccountId: first.accountId, confirmedBy: "owner", note: "re-run" });
+    expect(again.marked).toBe(0);
+    expect(again.alreadyMarked).toBe(2);
+    const [{ n }] = await q("SELECT count(*)::int AS n FROM audit_log WHERE action='confirm_hidden_reels_as_trials'");
+    expect(n).toBe(2);
   });
 
   it("parses numbers strictly", () => {
