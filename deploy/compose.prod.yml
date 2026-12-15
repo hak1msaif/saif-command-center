@@ -42,6 +42,9 @@ services:
   app:
     image: saif-app:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    # Caddy proxies to this alias, which exists only on the production network, never to a bare "app".
+    networks:
+      default: { aliases: [saif-prod-app] }
     env_file: .env
     environment:
       DATABASE_URL: postgres://saif:${POSTGRES_PASSWORD}@db:5432/saif
