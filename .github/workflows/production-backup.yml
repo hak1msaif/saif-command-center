@@ -1,0 +1,69 @@
+name: Production backup
+
+# Daily pg_dump of the production database (kept 14 days on the server), plus a restore test:
+# every backup is restored into a throwaway Postgres container and its row counts compared with live.
+on:
+  schedule:
+    - cron: "17 7 * * *" # 02:17 New York (standard time)
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      backup_file:
+        value: ${{ jobs.backup.outputs.backup_file }}
+
+concurrency: { group: production-backup, cancel-in-progress: false }
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    environment: production
+    outputs:
+      backup_file: ${{ steps.dump.outputs.file }}
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Dump
+        id: dump
+        run: |
+          FILE="saif-$(date -u +%Y%m%dT%H%M%SZ).dump"
+          ssh prod "set -euo pipefail; umask 077; mkdir -p /opt/saif/backups; cd /opt/saif \
+            && docker compose exec -T db pg_dump -U saif -d saif -Fc > backups/$FILE \
+            && test -s backups/$FILE && ls -la backups/$FILE \
+            && find backups -name 'saif-*.dump' -mtime +14 -delete"
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+      - name: Restore test
+        run: |
+          FILE=${{ steps.dump.outputs.file }}
+          ssh prod "bash -s" <<EOF | tee restore.txt
+          set -euo pipefail
+          cd /opt/saif
+          Q="SELECT 'social_accounts', count(*) FROM social_accounts UNION ALL SELECT 'publications', count(*) FROM publications
+             UNION ALL SELECT 'metric_observations', count(*) FROM metric_observations UNION ALL SELECT 'app_users', count(*) FROM app_users
+             UNION ALL SELECT 'import_batches', count(*) FROM import_batches ORDER BY 1"
+          NAME=saif-restore-test-\$\$
+          docker run -d --rm --name \$NAME -e POSTGRES_PASSWORD=restoretest -e POSTGRES_USER=saif -e POSTGRES_DB=saif postgres:16 >/dev/null
+          trap "docker rm -f \$NAME >/dev/null 2>&1 || true" EXIT
+          for i in \$(seq 1 30); do docker exec \$NAME pg_isready -U saif -d saif >/dev/null 2>&1 && break; sleep 2; done
+          sleep 2
+          docker exec -i \$NAME pg_restore -U saif -d saif --no-owner --exit-on-error < backups/$FILE
+          docker exec \$NAME psql -U saif -d saif -Atc "\$Q" > /tmp/restored.txt
+          # Live counts taken after the dump can only be >= (append-only data); report both.
+          docker compose exec -T db psql -U saif -d saif -Atc "\$Q" > /tmp/live.txt
+          echo "table|restored|live"
+          join -t'|' /tmp/restored.txt /tmp/live.txt
+          awk -F'|' 'NR==FNR{r[\$1]=\$2;next} (\$1 in r) && r[\$1]>\$2 {bad=1} END{exit bad}' /tmp/restored.txt /tmp/live.txt
+          echo "RESTORE OK"
+          EOF
+          grep -q "RESTORE OK" restore.txt
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## Backup ${{ steps.dump.outputs.file }}"; echo '```'; cat restore.txt 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

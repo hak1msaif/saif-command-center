@@ -14,11 +14,16 @@ on:
         type: boolean
         default: true
 
-concurrency: { group: deploy-production, cancel-in-progress: false }
-
 jobs:
+  # Back up (and restore-test) the production database before touching it.
+  backup:
+    uses: ./.github/workflows/production-backup.yml
+    secrets: inherit
+
   import:
+    needs: backup
     runs-on: ubuntu-latest
+    concurrency: { group: deploy-production, cancel-in-progress: false }
     environment: production
     env:
       HOST: ${{ vars.DEPLOY_HOST }}
@@ -49,10 +54,14 @@ jobs:
         run: |
           ssh prod "cd /opt/saif && docker compose run --rm -T --no-deps app \
             npx tsx scripts/confirm-trial-reels.ts hak1msaif 'Hakim, in project chat 2026-12-15 08:52 UTC'" | tee trials.json
+      - name: Reconcile
+        run: |
+          ssh prod "cd /opt/saif && docker compose run --rm -T --no-deps -v /opt/saif/imports/${{ inputs.dataset }}:/imports:ro app \
+            npx tsx scripts/reconcile-instagram.ts /imports hak1msaif" | tee reconcile.json
       - name: Summary
         if: always()
         run: |
           {
-            echo "## Production import: ${{ inputs.dataset }}"
-            echo '```json'; cat import.json 2>/dev/null | head -c 6000; echo; cat trials.json 2>/dev/null; echo '```'
+            echo "## Production import: ${{ inputs.dataset }} (backup ${{ needs.backup.outputs.backup_file }})"
+            echo '```json'; cat import.json 2>/dev/null | head -c 6000; echo; cat trials.json 2>/dev/null; echo; cat reconcile.json 2>/dev/null; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
