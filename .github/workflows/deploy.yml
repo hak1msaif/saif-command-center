@@ -70,7 +70,7 @@ jobs:
             && cat .env.app .env.server > .env && chmod 600 .env && rm .env.app \
             && docker build -t saif-app:$TAG -t saif-app:latest src"
       - name: Start
-        run: ssh prod "cd /opt/saif && docker compose up -d --remove-orphans && docker image prune -f"
+        run: ssh prod "cd /opt/saif && (docker network inspect saif-edge >/dev/null 2>&1 || docker network create saif-edge) && docker compose up -d --remove-orphans && docker image prune -f"
       - name: Check health
         run: |
           for i in $(seq 1 30); do
