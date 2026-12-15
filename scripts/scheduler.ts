@@ -101,7 +101,7 @@ async function isDue(job: Job): Promise<boolean> {
   // the job due, except during the 15-minute backoff after a failure.
   if (!recentFailure) {
     const req = await pool.query(
-      "SELECT 1 FROM system_logs WHERE service='web' AND message='sync requested' AND context->>'job'=$1 AND created_at > $2 LIMIT 1",
+      "SELECT 1 FROM system_logs WHERE service='web' AND message='sync requested' AND context ? 'job' AND context->>'job'=$1 AND created_at > $2 LIMIT 1",
       [job.name, last.created_at],
     );
     if (req.rowCount) return true;
