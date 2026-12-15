@@ -37,7 +37,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
         <table className="w-full text-sm">
           <thead className="bg-charcoal text-left text-muted">
             <tr>
-              <th className="px-3 py-2 font-normal">Published</th><th className="px-3 py-2 font-normal">Post</th>
+              <th className="px-3 py-2 font-normal">Published</th><th className="px-3 py-2 font-normal"><span className="sr-only">Thumbnail</span></th><th className="px-3 py-2 font-normal">Post</th>
               {["Views", "Reach", "Likes", "Comments", "Shares", "Saves"].map((h) => <th key={h} className="px-3 py-2 text-right font-normal">{h}</th>)}
             </tr>
           </thead>
@@ -45,6 +45,12 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
             {rows.map((r) => (
               <tr key={r.id} className="border-t border-line hover:bg-panel">
                 <td className="whitespace-nowrap px-3 py-2 text-muted">{fmtDate(r.publishedAt)}</td>
+                <td className="w-12 px-3 py-2">
+                  {r.thumbnailUrl
+                    // eslint-disable-next-line @next/next/no-img-element
+                    ? <img src={r.thumbnailUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-16 w-9 rounded object-cover bg-charcoal" />
+                    : <div className="h-16 w-9 rounded bg-charcoal" title="Thumbnail not fetched yet" />}
+                </td>
                 <td className="max-w-md px-3 py-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-muted">{PLATFORM_LABEL[r.platform]} · {r.mediaKind}</span>
@@ -58,7 +64,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
                 {(["views", "reach", "likes", "comments", "shares", "saves"] as const).map((k) => <td key={k} className="px-3 py-2 text-right"><Metric v={r.metrics[k]} /></td>)}
               </tr>
             ))}
-            {rows.length === 0 && <tr><td colSpan={8} className="px-3 py-8 text-center text-muted">No posts match.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={9} className="px-3 py-8 text-center text-muted">No posts match.</td></tr>}
           </tbody>
         </table>
       </div>

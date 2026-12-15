@@ -4,6 +4,7 @@
  * Each run is recorded in system_logs (summaries only, never tokens). This worker only READS platform data; it never publishes.
  *
  *   instagram  hourly: newest 50 media, insights for newest 25   | daily: newest 200, insights for 100
+ *              daily catalog: every post (thumbnail URL refresh + like/comment counts), ~1 call per 50 posts
  *   tiktok     every 6 h (once signed in)
  *   youtube    every 6 h (once signed in); daily Analytics for newest 10 over 28 days
  */
@@ -40,18 +41,20 @@ async function connected(db: pg.PoolClient, provider: string): Promise<string[]>
 const key = () => loadKey(env.TOKEN_ENCRYPTION_KEY);
 const keyId = env.TOKEN_ENCRYPTION_KEY_ID || "k1";
 
-const instagram = (mediaLimit: number, insightsLimit: number) => (db: pg.PoolClient, now: Date) => {
+const instagram = (mediaLimit: number, insightsLimit: number, skipAccountTotals = false) => (db: pg.PoolClient, now: Date) => {
   if (!env.INSTAGRAM_ACCESS_TOKEN) return null;
   const client = new InstagramClient({
     token: env.INSTAGRAM_ACCESS_TOKEN, igUserId: env.INSTAGRAM_USER_ID || "17841404198468552",
     appId: env.META_APP_ID || undefined, appSecret: env.META_APP_SECRET || undefined,
   });
-  return syncInstagram(db, client, { mediaLimit, insightsLimit, now, allowTokenRefresh: false }).then((s) => ({ ...s, token: { valid: s.token.valid, neverExpires: s.token.neverExpires } }));
+  return syncInstagram(db, client, { mediaLimit, insightsLimit, now, allowTokenRefresh: false, skipAccountTotals }).then((s) => ({ ...s, token: { valid: s.token.valid, neverExpires: s.token.neverExpires } }));
 };
 
 const JOBS: Job[] = [
   { name: "instagram:hourly", everyMin: 60, lockId: 7101, run: instagram(50, 25) },
   { name: "instagram:daily", everyMin: 24 * 60, lockId: 7102, run: instagram(200, 100) },
+  // Full catalog: refreshes thumbnail URLs (Instagram CDN links expire), permalinks and like/comment counts for every post.
+  { name: "instagram:catalog", everyMin: 24 * 60, lockId: 7103, run: instagram(5000, 0, true) },
   {
     name: "tiktok", everyMin: 6 * 60, lockId: 7201,
     run: async (db, now) => {
@@ -99,7 +102,8 @@ async function tick() {
         const p = job.run(db, new Date());
         if (p === null) { await log("info", "job skipped", { job: job.name, reason: "not configured" }); continue; }
         const result = await p;
-        await log("info", "job done", { job: job.name, ms: Date.now() - started, result });
+        if (result === "not connected") await log("info", "job skipped", { job: job.name, reason: "not connected" });
+        else await log("info", "job done", { job: job.name, ms: Date.now() - started, result });
       } catch (e) {
         await log("error", "job failed", { job: job.name, ms: Date.now() - started, error: describe(e) });
       } finally {

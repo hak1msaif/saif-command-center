@@ -1,9 +1,10 @@
-import { accountCards, dataQualityOpen, openAlerts } from "../../lib/queries";
+import { accountCards, dataQualityOpen, openAlerts, syncJobs } from "../../lib/queries";
 import { PLATFORM_LABEL, ago, fmtDate } from "../../lib/format";
 import { Card, Metric, StatusPill } from "../../lib/ui";
 
 export default async function Overview({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
-  const [accounts, alerts, dq, sp] = await Promise.all([accountCards(), openAlerts(), dataQualityOpen(), searchParams]);
+  const [accounts, alerts, dq, jobs, sp] = await Promise.all([accountCards(), openAlerts(), dataQualityOpen(), syncJobs(), searchParams]);
+  const evaluable = accounts.some((a) => a.integrations.some((i) => i.status === "active"));
   return (
     <div className="space-y-6">
       <header>
@@ -40,7 +41,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="Open alerts">
-          {alerts.length === 0 ? <p className="text-sm text-muted">None.</p> : (
+          {alerts.length === 0 ? <p className="text-sm text-muted">{evaluable ? "None." : "No alerts, but no platform connection is active yet."}</p> : (
             <ul className="space-y-2 text-sm">
               {alerts.map((al) => (
                 <li key={al.id} className="flex justify-between gap-3">
@@ -52,9 +53,39 @@ export default async function Overview({ searchParams }: { searchParams: Promise
           )}
         </Card>
         <Card title="Data quality">
-          <p className="text-sm">{dq === 0 ? "No open issues." : `${dq} open issue${dq === 1 ? "" : "s"} flagged by importers (e.g. suspect follower days).`}</p>
+          {!evaluable ? (
+            <p className="text-sm text-warn">Can&apos;t be evaluated yet: no platform connection is active.</p>
+          ) : (
+            <p className="text-sm">{dq === 0 ? "No issues detected by the importers and sync checks run so far." : `${dq} open issue${dq === 1 ? "" : "s"} flagged (e.g. suspect follower days in the Buzzfy history).`}</p>
+          )}
         </Card>
       </div>
+
+      <Card title="Data synchronization">
+        {jobs.length === 0 ? <p className="text-sm text-warn">The sync worker hasn&apos;t reported yet.</p> : (
+          <table className="w-full text-sm">
+            <thead className="text-left text-muted"><tr><th className="py-1 font-normal">Job</th><th className="py-1 font-normal">Last run</th><th className="py-1 font-normal">Last success</th><th className="py-1 font-normal">Status</th></tr></thead>
+            <tbody>
+              {jobs.map((j) => {
+                const stale = !j.lastOkAt || Date.now() - new Date(j.lastOkAt).getTime() > (j.job.includes("hourly") ? 3 : 30) * 3_600_000;
+                return (
+                  <tr key={j.job} className="border-t border-line align-top">
+                    <td className="py-1.5">{j.job}</td>
+                    <td className="py-1.5 text-muted">{fmtDate(j.lastAt, true)}</td>
+                    <td className="py-1.5 text-muted">{j.lastOkAt ? fmtDate(j.lastOkAt, true) : "never"}</td>
+                    <td className="py-1.5">
+                      {!j.ok ? <span className="text-warn">Failed: {j.error}</span>
+                        : j.message === "job skipped" ? <span className="text-muted">Not configured</span>
+                        : stale ? <span className="text-warn">Stale</span>
+                        : <span className="text-good">OK</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </Card>
     </div>
   );
 }

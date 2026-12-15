@@ -44,7 +44,7 @@ export async function accountCards(): Promise<AccountCard[]> {
 
 export interface ContentRow {
   id: string; platform: Platform; handle: string; mediaKind: string; isTrialReel: boolean; caption: string | null; title: string | null;
-  permalink: string | null; publishedAt: Date | null; metrics: Partial<Record<keyof (typeof METRIC_MAP)["instagram"], Value>>;
+  permalink: string | null; publishedAt: Date | null; thumbnailUrl: string | null; durationMs: number | null; metrics: Partial<Record<keyof (typeof METRIC_MAP)["instagram"], Value>>;
 }
 
 export async function contentRows(o: { platform?: Platform; trialOnly?: boolean; limit?: number; offset?: number }): Promise<{ rows: ContentRow[]; total: number }> {
@@ -57,7 +57,8 @@ export async function contentRows(o: { platform?: Platform; trialOnly?: boolean;
   params.push(Math.min(o.limit ?? 50, 200), o.offset ?? 0);
   const pubs = (await db().query(
     `SELECT p.id, p.platform::text AS platform, a.handle, p.media_kind::text AS "mediaKind", p.is_trial_reel AS "isTrialReel",
-            left(p.caption, 160) AS caption, p.title, p.permalink, p.published_at AS "publishedAt"
+            left(p.caption, 160) AS caption, p.title, p.permalink, p.published_at AS "publishedAt",
+            p.thumbnail_url AS "thumbnailUrl", p.duration_ms AS "durationMs"
      FROM publications p JOIN social_accounts a ON a.id=p.social_account_id WHERE ${w}
      ORDER BY p.published_at DESC NULLS LAST LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params,
@@ -122,4 +123,17 @@ export async function openAlerts(): Promise<Array<{ id: string; severity: string
 
 export async function dataQualityOpen(): Promise<number> {
   return (await db().query("SELECT count(*)::int AS n FROM data_quality_issues WHERE resolved_at IS NULL")).rows[0].n;
+}
+
+export interface JobStatus { job: string; lastAt: Date; ok: boolean; message: string; error: string | null; lastOkAt: Date | null }
+
+/** Latest worker outcome per job (from system_logs written by scripts/scheduler.ts). */
+export async function syncJobs(): Promise<JobStatus[]> {
+  return (await db().query(
+    `SELECT DISTINCT ON (context->>'job') context->>'job' AS job, created_at AS "lastAt", message <> 'job failed' AS ok, message,
+            context->>'error' AS error,
+            (SELECT max(created_at) FROM system_logs s2 WHERE s2.service='worker' AND s2.message='job done' AND s2.context->>'job' = s.context->>'job') AS "lastOkAt"
+     FROM system_logs s WHERE service='worker' AND context ? 'job' AND created_at > now() - interval '14 days'
+     ORDER BY context->>'job', created_at DESC`,
+  )).rows;
 }
