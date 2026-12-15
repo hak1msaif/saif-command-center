@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import { cookies } from "next/headers";
 import { signOut } from "../login/actions";
 import { requireUser } from "../../lib/session";
@@ -20,7 +19,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     db().query("SELECT count(*)::int AS n FROM data_quality_issues WHERE resolved_at IS NULL"),
   ]);
   return (
-    <Suspense>
       <AppShell
         user={{ displayName: user.displayName, role: user.role }} roleRank={RANK[user.role] ?? 0}
         initialCollapsed={jar.get("saif_nav")?.value === "c"} lastSync={sync.t ? new Date(sync.t).toISOString() : null}
@@ -29,6 +27,5 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       >
         {children}
       </AppShell>
-    </Suspense>
   );
 }
