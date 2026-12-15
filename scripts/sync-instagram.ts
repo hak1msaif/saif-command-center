@@ -27,6 +27,11 @@ try {
   });
   console.log(JSON.stringify({ ok: true, tokenFlavor: client.flavor, ...summary }, null, 2));
   if (summary.token.refreshed) console.log("NOTE: token was refreshed; the new token is NOT persisted by this script.");
+  const insightsBlocked = summary.insights.mediaQueried === 0 && summary.insights.failures.length > 0;
+  if (insightsBlocked || summary.account.error) {
+    console.log("DEGRADED: media sync worked but insights calls failed (see failures). Check the token's permissions.");
+    process.exitCode = 2;
+  }
 } catch (e) {
   console.log(JSON.stringify({ ok: false, error: describe(e) }, null, 2));
   process.exitCode = 1;
