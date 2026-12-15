@@ -1,0 +1,72 @@
+name: Owner access
+
+# Manual only. Two owner-recovery actions on production and/or staging:
+#  - clear_lockout: removes the recent failed sign-in attempts for one email, which lifts the 15-minute lockout.
+#  - reset_password: sets that owner's password from the repository secret OWNER_PASSWORD (set it in Settings > Secrets
+#    yourself; it is never typed into chat, a workflow input or a log). Existing sessions are signed out.
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: Owner email address
+        required: true
+      action:
+        description: What to do
+        type: choice
+        options: [clear_lockout, reset_password]
+        default: clear_lockout
+      target:
+        description: Which environment
+        type: choice
+        options: [production, staging, both]
+        default: both
+
+concurrency: { group: owner-access, cancel-in-progress: false }
+
+jobs:
+  owner:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+      EMAIL: ${{ inputs.email }}
+      ACTION: ${{ inputs.action }}
+      TARGET: ${{ inputs.target }}
+    steps:
+      - name: Check input
+        run: |
+          echo "$EMAIL" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' || { echo "Not an email address"; exit 1; }
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Apply
+        env:
+          OWNER_PASSWORD: ${{ secrets.OWNER_PASSWORD }}
+        run: |
+          if [ "$ACTION" = reset_password ] && [ ${#OWNER_PASSWORD} -lt 12 ]; then
+            echo "Set the repository secret OWNER_PASSWORD (at least 12 characters) first"; exit 1
+          fi
+          run_on() {
+            local dir=$1 proj=$2
+            echo "== $proj"
+            # The script (and, for a reset, the password) reaches the server on stdin only: never in a command line or log.
+            { printf 'set -euo pipefail\ncd %s\nP=%s\nEMAIL=%q\nACTION=%q\n' "$dir" "$proj" "$EMAIL" "$ACTION"
+              if [ "$ACTION" = reset_password ]; then printf 'OWNER_PASSWORD=%q\n' "$OWNER_PASSWORD"; fi
+              cat <<'SH'
+          SQL() { docker compose -p "$P" exec -T db psql -U saif -d saif -v ON_ERROR_STOP=1 -At -v email="$EMAIL"; }
+          if [ "$ACTION" = reset_password ]; then
+            NAME=$(echo "SELECT coalesce((SELECT display_name FROM app_users WHERE lower(email::text) = lower(:'email')), 'Owner')" | SQL)
+            printf '%s\n' "$OWNER_PASSWORD" | docker compose -p "$P" exec -T app sh -c 'IFS= read -r OWNER_PASSWORD; export OWNER_PASSWORD; npx tsx scripts/set-owner.ts "$0" "$1"' "$EMAIL" "$NAME"
+          fi
+          echo "DELETE FROM login_attempts WHERE lower(email::text) = lower(:'email') AND NOT succeeded AND at > now() - interval '1 hour'" | SQL
+          echo "Lockout cleared"
+          SH
+            } | ssh prod "bash -s"
+          }
+          if [ "$TARGET" != staging ]; then run_on /opt/saif saif; fi
+          if [ "$TARGET" != production ]; then run_on /opt/saif/staging saif-staging; fi
