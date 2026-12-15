@@ -36,6 +36,53 @@ jobs:
           FROM system_logs WHERE service='worker' AND context ? 'job' ORDER BY context->>'job', created_at DESC;
           \echo '== quota'
           SELECT * FROM api_quota_ledger ORDER BY window_start DESC LIMIT 10;
+          \echo '== dashboard check 1: snapshot pairing coverage (latest valid views row with same-time partner)'
+          WITH valid AS (
+            SELECT o.* FROM metric_observations o
+            WHERE o.quality <> 'rejected' AND o.interval_start IS NULL AND o.breakdown = '{}'::jsonb AND o.publication_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM metric_observations s WHERE s.supersedes_id = o.id)
+          ), latest_views AS (
+            SELECT DISTINCT ON (publication_id) * FROM valid WHERE metric_name = 'views' ORDER BY publication_id, observed_at DESC
+          )
+          SELECT v.platform, count(*) AS pubs_with_views,
+                 count(*) FILTER (WHERE EXISTS (SELECT 1 FROM valid x WHERE x.publication_id=v.publication_id AND x.metric_name='shares' AND x.observed_at=v.observed_at AND x.source=v.source)) AS paired_shares,
+                 count(*) FILTER (WHERE EXISTS (SELECT 1 FROM valid x WHERE x.publication_id=v.publication_id AND x.metric_name='total_interactions' AND x.observed_at=v.observed_at AND x.source=v.source)) AS paired_interactions,
+                 count(*) FILTER (WHERE EXISTS (SELECT 1 FROM valid x WHERE x.publication_id=v.publication_id AND x.metric_name='likes' AND x.observed_at=v.observed_at AND x.source=v.source)) AS paired_likes
+          FROM latest_views v GROUP BY 1 ORDER BY 1;
+          \echo '== dashboard check 2: matched conversion days, last 30 UTC days'
+          WITH f AS (
+            SELECT date_trunc('day', interval_start) AS d, sum(value) AS follows FROM metric_observations
+            WHERE metric_name='account_follows_and_unfollows' AND breakdown->>'follow_type'='FOLLOWER' AND quality <> 'rejected'
+              AND interval_end - interval_start = interval '1 day' AND interval_start >= now() - interval '30 days'
+              AND NOT EXISTS (SELECT 1 FROM metric_observations s WHERE s.supersedes_id = metric_observations.id)
+            GROUP BY 1
+          ), v AS (
+            SELECT date_trunc('day', interval_start) AS d, sum(value) AS views FROM metric_observations
+            WHERE metric_name='account_views' AND breakdown='{}'::jsonb AND quality <> 'rejected'
+              AND interval_end - interval_start = interval '1 day' AND interval_start >= now() - interval '30 days'
+              AND NOT EXISTS (SELECT 1 FROM metric_observations s WHERE s.supersedes_id = metric_observations.id)
+            GROUP BY 1
+          )
+          SELECT count(*) AS matched_days, min(f.d)::date AS first_day, max(f.d)::date AS last_day, sum(f.follows) AS follows, sum(v.views) AS views
+          FROM f JOIN v USING (d);
+          \echo '   (per-day rows can repeat while a day is provisional; sums above add every stored row for the day)'
+          SELECT date_trunc('day', interval_start)::date AS day, metric_name, quality, count(*) FROM metric_observations
+          WHERE metric_name IN ('account_views','account_follows_and_unfollows') AND interval_start >= now() - interval '5 days'
+          GROUP BY 1,2,3 ORDER BY 1 DESC,2,3;
+          \echo '== dashboard check 3: thumbnail_cache by platform'
+          SELECT p.platform, count(*) AS cache_rows, count(*) FILTER (WHERE c.bytes IS NOT NULL) AS with_bytes,
+                 count(*) FILTER (WHERE c.bytes IS NULL) AS failed, max(c.fetched_at) AS last_fetched, left(max(c.last_error), 100) AS sample_error
+          FROM thumbnail_cache c JOIN publications p ON p.id = c.publication_id GROUP BY 1 ORDER BY 1;
+          \echo '== dashboard check 4: latest worker row per job with outcome'
+          SELECT DISTINCT ON (context->>'job') context->>'job' AS job, message, context->>'outcome' AS outcome, context->>'failures' AS failures, created_at
+          FROM system_logs WHERE service='worker' AND context ? 'job' AND message LIKE 'job %' ORDER BY context->>'job', created_at DESC;
+          \echo '== dashboard check 5: account_reach/account_views by breakdown keys and source'
+          SELECT metric_name, source, (SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(breakdown) k) AS breakdown_keys,
+                 count(*), count(DISTINCT breakdown) AS distinct_values
+          FROM metric_observations WHERE metric_name IN ('account_reach','account_views','account_follows_and_unfollows') GROUP BY 1,2,3 ORDER BY 1,2,3;
+          \echo '   breakdown values'
+          SELECT metric_name, breakdown, count(*) FROM metric_observations
+          WHERE metric_name IN ('account_reach','account_views','account_follows_and_unfollows') AND breakdown <> '{}'::jsonb GROUP BY 1,2 ORDER BY 1,2;
           \echo '== backups'
           SQL
           ssh prod "ls -la /opt/saif/backups | tail -5" | tee -a status.txt
