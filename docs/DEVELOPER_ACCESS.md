@@ -33,5 +33,15 @@ Never commit them.
 - Insights permission (`instagram_manage_insights`) may need to be added to the use case if insights calls return permission errors.
 - Secrets: `INSTAGRAM_ACCESS_TOKEN` (lifetime unverified — check via debug_token, refresh if 60-day), `META_APP_SECRET`.
 
+## AI providers
+Owner's spending ceiling: **$25/month per provider**. No credits were bought while setting these up.
+- OpenAI: org monthly budget $25 with email alerts at $20 and $25 (the dashboard shows it as "not enforced" on the free tier);
+  key "saif-command-center" has its own $25 hard limit. Secret: `OPENAI_API_KEY`.
+- Anthropic: Individual account, no credits loaded, so there is no spend-limit screen yet. Keep auto-reload off and load at most $25.
+  Key "saif-command-center", expires 2027-12-15. Secret: `ANTHROPIC_API_KEY`.
+- xAI (Grok dashboard, Super plan): API use draws from the plan's weekly included usage; the "additional usage"
+  monthly limit is **$0**, so nothing extra is charged. Raise it to at most $25 only if the included usage runs out.
+  Key "saif-command-center" (Grok API type), expires after 180 days (about 2027-06-13). Secret: `XAI_API_KEY`.
+
 When the app gets a hosted domain, add the hosted callback URLs next to the localhost ones in both consoles
 (TikTok: switch to/add the Web platform with an https URI).
