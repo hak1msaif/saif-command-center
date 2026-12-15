@@ -76,7 +76,7 @@ export default async function VideoPage({ params }: { params: Promise<{ id: stri
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="space-y-4 lg:col-span-4 xl:col-span-3">
           <Card>
-            <div className="mx-auto max-w-[280px]"><Preview embedUrl={embedUrl(v.platform, v.permalink, d.platformMediaId)} thumb={v.thumbnailUrl} platform={v.platform} /></div>
+            <div className="mx-auto max-w-[280px]"><Preview id={v.id} embedUrl={embedUrl(v.platform, v.permalink, d.platformMediaId)} thumb={v.thumbnailUrl} platform={v.platform} /></div>
             <div className="mt-3 flex flex-wrap gap-1.5">
               {v.isTrialReel && <Badge tone="accent">Trial Reel</Badge>}
               {v.gridVisible === false && <Badge title="Hidden from the profile grid (as reported by Instagram)">Not on grid</Badge>}
@@ -135,8 +135,8 @@ export default async function VideoPage({ params }: { params: Promise<{ id: stri
                 <thead><tr><th>Metric</th><th className="r">This post</th><th className="r">Peer median</th><th className="r"><span className="sr-only">Difference</span></th></tr></thead>
                 <tbody>
                   {[
-                    { l: "Shares per 1K views", mine: per1k(v.values.shares), peer: peers?.medianSharesPer1k, f: (x: number) => x.toFixed(2) },
-                    { l: "Saves per 1K views", mine: per1k(v.values.saves), peer: peers?.medianSavesPer1k, f: (x: number) => x.toFixed(2) },
+                    { l: "Shares per 1K views", mine: v.sharesPer1k, peer: peers?.medianSharesPer1k, f: (x: number) => x.toFixed(2) },
+                    { l: "Saves per 1K views", mine: v.savesPer1k, peer: peers?.medianSavesPer1k, f: (x: number) => x.toFixed(2) },
                     { l: "Follows per 1K views", mine: per1k(v.values.follows), peer: null, f: (x: number) => x.toFixed(2), na: v.platform === "instagram" && v.mediaKind === "reel" ? "Instagram doesn't report follows per Reel" : undefined },
                     { l: "Engagement rate", mine: v.engagementRate, peer: peers?.medianEngRate, f: (x: number) => `${x.toFixed(1)}%` },
                     { l: "Avg watch time", mine: v.values.avgWatchMs ?? null, peer: peers?.medianAvgWatchMs, f: (x: number) => fmtDuration(x / 1000) },

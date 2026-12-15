@@ -3,8 +3,9 @@ import { ArrowRight, FlaskConical } from "lucide-react";
 import { getCtx, ctxQuery } from "../../lib/context";
 import { accountPeriod, accountDaily, cohort, fastestGrowing, followerKpis, weeklyPublishing } from "../../lib/data/overview";
 import { contentLibrary } from "../../lib/data/content";
+import { ownedAccounts } from "../../lib/data/accounts";
 import { getGoals } from "../../lib/data/settings";
-import { PLATFORM_LABEL, fmtDate, fmtDuration, fmtInt, fmtNum, fmtPct, fmtSigned } from "../../lib/format";
+import { PLATFORM_LABEL, fmtDate, fmtShortDate, fmtDuration, fmtInt, fmtNum, fmtPct, fmtSigned } from "../../lib/format";
 import { KpiCard } from "../../components/kpi";
 import { Badge, ButtonLink, Card, CardHeader, EmptyState, Notice, PageHeader, Progress } from "../../components/ui";
 import { SwitchableChart } from "../../components/charts/SwitchableChart";
@@ -38,7 +39,7 @@ export default async function Overview({ searchParams }: { searchParams: SP }) {
     ? await Promise.all([
       accountPeriod(ig.id, "account_views", {}, ctx.start, ctx.end),
       accountPeriod(ig.id, "account_reach", {}, ctx.start, ctx.end),
-      accountPeriod(ig.id, "account_reach", { follow_type: "NON_FOLLOWER" }, ctx.start, ctx.end),
+      accountPeriod(ig.id, "account_reach", { follower_type: "NON_FOLLOWER" }, ctx.start, ctx.end),
       accountPeriod(ig.id, "account_accounts_engaged", {}, ctx.start, ctx.end),
       accountPeriod(ig.id, "account_total_interactions", {}, ctx.start, ctx.end),
       accountPeriod(ig.id, "account_shares", {}, ctx.start, ctx.end),
@@ -56,10 +57,28 @@ export default async function Overview({ searchParams }: { searchParams: SP }) {
   const noPrevAcct = "No stored account total for the previous period";
   const cmp = ctx.compare && !!ctx.prevStart;
   const goals = goalsRes.goals;
-  const igFollowers = fk.byPlatform.find((b) => b.platform === "instagram")?.value ?? null;
+  // Goals always compare against the unfiltered account totals; a platform filter only narrows which goals are shown.
+  const allAccounts = ctx.platform ? await ownedAccounts(null) : fk.accounts;
+  const followersOf = (p: string) => allAccounts.find((a) => a.platform === p)?.followers?.value ?? null;
+  const observed = allAccounts.filter((a) => a.followers);
+  const combinedAll = observed.length ? observed.reduce((s, a) => s + a.followers!.value, 0) : null;
+  const goalRows = ([["combined", "Combined (not unique people)", combinedAll], ["instagram", "Instagram", followersOf("instagram")],
+    ["tiktok", "TikTok", followersOf("tiktok")], ["youtube", "YouTube", followersOf("youtube")]] as const)
+    .filter(([k]) => goals[k] && (!ctx.platform || k === ctx.platform));
   const q = ctxQuery(ctx);
   const nfShare = nonFollowerReach?.value && reach?.value ? (nonFollowerReach.value / reach.value) * 100 : null;
-  const convPer1k = fk.gained !== null && views?.value ? (fk.gained / views.value) * 1000 : null;
+  // Followers per 1K views uses only UTC days where Instagram reported both daily follows and daily account views,
+  // so numerator and denominator always cover the same reporting dates.
+  const viewsByDay = new Map(igDaily.filter((d) => d.metric === "account_views").map((d) => [new Date(d.t).toISOString().slice(0, 10), d.value]));
+  const fromDay = ctx.start ? ctx.start.toISOString().slice(0, 10) : "0000";
+  const toDay = new Date(ctx.end.getTime() - 1).toISOString().slice(0, 10);
+  const matched = fk.igDays.filter((d) => d.day >= fromDay && d.day <= toDay && !d.suspect && d.follows !== null && viewsByDay.has(d.day));
+  const matchedViews = matched.reduce((s, d) => s + (viewsByDay.get(d.day) as number), 0);
+  const MIN_MATCHED_DAYS = 7;
+  const convPer1k = matched.length >= MIN_MATCHED_DAYS && matchedViews > 0 ? (matched.reduce((s, d) => s + (d.follows as number), 0) / matchedViews) * 1000 : null;
+  const convHow = convPer1k !== null
+    ? `Instagram follows ÷ account views on the same ${matched.length} days (${fmtShortDate(`${matched[0].day}T12:00:00Z`)} – ${fmtShortDate(`${matched[matched.length - 1].day}T12:00:00Z`)}, UTC days)`
+    : `Needs ${MIN_MATCHED_DAYS}+ days with both daily follows and daily account views; ${matched.length} so far`;
   const sparkOf = (rows: Array<[number, number | null]>) => rows.filter((r): r is [number, number] => r[1] !== null);
   const dayViews = igDaily.filter((d) => d.metric === "account_views").map((d) => [d.t, d.value] as [number, number]);
 
@@ -73,8 +92,8 @@ export default async function Overview({ searchParams }: { searchParams: SP }) {
       <section aria-labelledby="k-aud" className="space-y-2">
         <h2 id="k-aud" className="text-xs font-semibold uppercase tracking-wider text-faint">Audience</h2>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <KpiCard label="Combined followers & subscribers" value={fmtNum(fk.combined, { compact: false })} compare={false}
-            info="Sum of follower/subscriber counts across connected accounts. One person following on two platforms is counted twice, so this is not a count of unique people."
+          <KpiCard label={ctx.platform ? `${PLATFORM_LABEL[ctx.platform]} ${ctx.platform === "youtube" ? "subscribers" : "followers"}` : "Combined followers & subscribers"} value={fmtNum(fk.combined, { compact: false })} compare={false}
+            info={ctx.platform ? `Latest ${PLATFORM_LABEL[ctx.platform]} count. Clear the platform filter to see the combined total.` : "Sum of follower/subscriber counts across connected accounts. One person following on two platforms is counted twice, so this is not a count of unique people."}
             source={fk.byPlatform.map((b) => `${PLATFORM_LABEL[b.platform]} ${b.value === null ? "not observed" : fmtNum(b.value)}`).join(" · ") || "No accounts"}
             spark={ig && ig.followerHistory.length >= 2 ? ig.followerHistory.map((h) => [new Date(h.observedAt).getTime(), h.value]) : undefined} />
           <KpiCard label="Net follower growth" value={fk.netGrowth === null ? "—" : fmtSigned(fk.netGrowth)} current={fk.netGrowth} previous={fk.netPrev} compare={cmp}
@@ -83,8 +102,8 @@ export default async function Overview({ searchParams }: { searchParams: SP }) {
           <KpiCard label="Followers gained" value={fmtNum(fk.gained)} current={fk.gained} previous={fk.gainedPrev} compare={cmp} noCompare="Previous period not fully reported"
             source={fk.gainedHow} spark={sparkOf(fk.dailyFollows)} sparkTone="good" />
           <KpiCard label="Followers per 1K views" value={convPer1k === null ? "—" : convPer1k.toFixed(2)} compare={false}
-            info="Instagram followers gained per 1,000 account views in the same period. Only shown when both figures cover the same period."
-            source={convPer1k === null ? "Needs Instagram follows and account views for the same period" : "Instagram follows ÷ Instagram account views"} />
+            info="Instagram followers gained per 1,000 account views, counted only on days where Instagram reported both figures, so both sides cover the same dates."
+            source={convHow} unavailable={convPer1k === null} />
         </div>
       </section>
 
@@ -147,9 +166,10 @@ export default async function Overview({ searchParams }: { searchParams: SP }) {
           <CardHeader title="Progress toward goals" subtitle={goalsRes.saved ? "Goals from Settings" : "Default goal. Set your own in Settings."}
             action={<ButtonLink href="/settings#goals" variant="ghost">Edit</ButtonLink>} />
           <div className="space-y-4">
-            {([["combined", "Combined (not unique people)", fk.combined], ["instagram", "Instagram", igFollowers],
-              ["tiktok", "TikTok", fk.byPlatform.find((b) => b.platform === "tiktok")?.value ?? null], ["youtube", "YouTube", fk.byPlatform.find((b) => b.platform === "youtube")?.value ?? null]] as const)
-              .filter(([k]) => goals[k]).map(([k, label, val]) => {
+            {ctx.platform && goalRows.length === 0 && (
+              <p className="text-xs text-muted">No {PLATFORM_LABEL[ctx.platform]} goal is set. Add one in Settings.</p>
+            )}
+            {goalRows.map(([k, label, val]) => {
                 const g = goals[k]!;
                 const pct = val !== null ? (val / g.target) * 100 : 0;
                 return (
@@ -163,6 +183,7 @@ export default async function Overview({ searchParams }: { searchParams: SP }) {
                   </div>
                 );
               })}
+            {ctx.platform && goals.combined && <p className="text-2xs text-faint">The combined goal is hidden while the {PLATFORM_LABEL[ctx.platform]} filter is on.</p>}
             <ButtonLink href={`/growth${q}`} variant="secondary" className="w-full justify-center">Required growth rate & projections</ButtonLink>
           </div>
         </Card>

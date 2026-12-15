@@ -57,7 +57,7 @@ export default async function ComparePage({ searchParams }: { searchParams: SP }
           <Card key={i.id} className="relative">
             <Link href={withIds(ids.filter((x) => x !== i.id))} className="absolute right-2 top-2 z-10 rounded-md bg-black/60 p-1 text-muted hover:text-ink" aria-label="Remove from comparison"><X className="size-3.5" /></Link>
             <div className="flex gap-3">
-              <Link href={`/content/${i.id}`} className="w-16 shrink-0"><Thumb src={i.thumbnailUrl} platform={i.platform} /></Link>
+              <Link href={`/content/${i.id}`} className="w-16 shrink-0"><Thumb id={i.id} src={i.thumbnailUrl} platform={i.platform} /></Link>
               <div className="min-w-0">
                 <span className="mb-1 inline-block size-2.5 rounded-full" style={{ background: PALETTE[n] }} aria-hidden />
                 <p className="flex items-center gap-1 text-2xs text-faint"><PlatformIcon platform={i.platform} className="size-3" /> {fmtDate(i.publishedAt)}</p>
@@ -122,8 +122,8 @@ export default async function ComparePage({ searchParams }: { searchParams: SP }
                     </tr>
                   ))}
                   <tr><td className="text-muted">Engagement rate</td>{items.map((i) => <td key={i.id} className="r">{fmtPct(i.engagementRate)}</td>)}</tr>
-                  <tr><td className="text-muted">Shares per 1K views</td>{items.map((i) => <td key={i.id} className="r">{i.values.shares && i.values.views ? ((i.values.shares / i.values.views) * 1000).toFixed(2) : "—"}</td>)}</tr>
-                  <tr><td className="text-muted">Saves per 1K views</td>{items.map((i) => <td key={i.id} className="r">{i.values.saves && i.values.views ? ((i.values.saves / i.values.views) * 1000).toFixed(2) : "—"}</td>)}</tr>
+                  <tr><td className="text-muted">Shares per 1K views</td>{items.map((i) => <td key={i.id} className="r">{i.sharesPer1k === null ? "—" : i.sharesPer1k.toFixed(2)}</td>)}</tr>
+                  <tr><td className="text-muted">Saves per 1K views</td>{items.map((i) => <td key={i.id} className="r">{i.savesPer1k === null ? "—" : i.savesPer1k.toFixed(2)}</td>)}</tr>
                   <tr><td className="text-muted">Original</td>{items.map((i) => <td key={i.id} className="r">{i.permalink ? <a href={i.permalink} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-muted hover:text-ink">Open <ExternalLink className="size-3" /></a> : "—"}</td>)}</tr>
                 </tbody>
               </table>
@@ -151,7 +151,7 @@ export default async function ComparePage({ searchParams }: { searchParams: SP }
               {pick.items.filter((i) => !ids.includes(i.id)).map((i) => (
                 <li key={i.id}>
                   <Link href={withIds([...ids, i.id])} className="flex items-center gap-2.5 rounded-lg p-1.5 hover:bg-white/[0.03]">
-                    <div className="w-8 shrink-0"><Thumb src={i.thumbnailUrl} platform={i.platform} /></div>
+                    <div className="w-8 shrink-0"><Thumb id={i.id} src={i.thumbnailUrl} platform={i.platform} /></div>
                     <div className="min-w-0 flex-1">
                       <p className="flex items-center gap-1 text-2xs text-faint"><PlatformIcon platform={i.platform} className="size-3" />{fmtDate(i.publishedAt)}{i.isTrialReel ? " · Trial" : ""}</p>
                       <p className="truncate text-xs">{(i.title || i.caption || "(no caption)").replace(/\s+/g, " ")}</p>

@@ -18,7 +18,7 @@ export function VideoTile({ v, stat, statLabel, sub }: { v: VideoLite; stat: str
   return (
     <article className="group flex min-w-0 gap-3 rounded-lg p-1.5 hover:bg-white/[0.03]">
       <Link href={`/content/${v.id}`} className="w-12 shrink-0" aria-label={`Open ${captionText(v).slice(0, 60)}`}>
-        <Thumb src={v.thumbnailUrl} platform={v.platform} />
+        <Thumb id={v.id} src={v.thumbnailUrl} platform={v.platform} />
       </Link>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-2xs text-faint">

@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import type { Ctx, Platform } from "../context";
-import { latestValueSql } from "./metrics";
+import { latestValueSql, snapshotJoinSql } from "./metrics";
 import { type Account, type FollowDay, accountIntervals, followDays, ownedAccounts } from "./accounts";
 
 const DAY = 86_400_000;
@@ -23,16 +23,17 @@ export async function cohort(start: Date | null, end: Date, platform: Platform |
     `WITH v AS (
        SELECT p.id, p.is_trial_reel, ${latestValueSql("views")} AS views, ${latestValueSql("reach")} AS reach, ${latestValueSql("interactions")} AS inter,
               ${latestValueSql("likes")} AS likes, ${latestValueSql("comments")} AS comments, ${latestValueSql("shares")} AS shares, ${latestValueSql("saves")} AS saves,
-              ${latestValueSql("avgWatchMs")} AS avgwatch, ${latestValueSql("skipRate")} AS skip, ${latestValueSql("follows")} AS follows, ${latestValueSql("profileVisits")} AS visits
-       FROM publications p JOIN social_accounts a ON a.id = p.social_account_id WHERE ${w})
+              ${latestValueSql("avgWatchMs")} AS avgwatch, ${latestValueSql("skipRate")} AS skip, ${latestValueSql("follows")} AS follows, ${latestValueSql("profileVisits")} AS visits,
+              s.views AS snap_views, s.eng AS snap_eng
+       FROM publications p JOIN social_accounts a ON a.id = p.social_account_id ${snapshotJoinSql()} WHERE ${w})
      SELECT count(*)::int AS posts, count(*) FILTER (WHERE is_trial_reel)::int AS trials, count(*) FILTER (WHERE NOT is_trial_reel)::int AS regular,
             sum(views)::float8 AS views, sum(reach)::float8 AS reach,
             sum(coalesce(inter, likes + coalesce(comments,0) + coalesce(shares,0) + coalesce(saves,0)))::float8 AS interactions,
             sum(shares)::float8 AS shares, sum(saves)::float8 AS saves,
             percentile_cont(0.5) WITHIN GROUP (ORDER BY views)::float8 AS "medianViews",
             avg(avgwatch)::float8 AS "avgWatchMs", avg(skip)::float8 AS "skipRate",
-            CASE WHEN sum(views) FILTER (WHERE coalesce(inter, likes) IS NOT NULL) > 0
-                 THEN (sum(coalesce(inter, likes + coalesce(comments,0) + coalesce(shares,0) + coalesce(saves,0))) / sum(views) FILTER (WHERE coalesce(inter, likes) IS NOT NULL) * 100)::float8 END AS "engagementRate",
+            CASE WHEN sum(snap_views) FILTER (WHERE snap_eng IS NOT NULL) > 0
+                 THEN (sum(snap_eng) FILTER (WHERE snap_views IS NOT NULL) / sum(snap_views) FILTER (WHERE snap_eng IS NOT NULL) * 100)::float8 END AS "engagementRate",
             sum(follows)::float8 AS follows, sum(visits)::float8 AS "profileVisits", count(views)::int AS "withViews"
      FROM v`,
     params,
@@ -126,14 +127,17 @@ export async function weeklyPublishing(start: Date | null, end: Date, platform: 
   let w = "a.is_owned AND p.published_at < $1 AND p.published_at IS NOT NULL";
   if (start) { params.push(start); w += ` AND p.published_at >= $${params.length}`; }
   if (platform) { params.push(platform); w += ` AND p.platform = $${params.length}::platform`; }
+  // Weeks start Monday 00:00 in the display time zone, so a Sunday-evening post isn't counted in the next week.
+  params.push(process.env.DISPLAY_TIMEZONE || "America/New_York");
+  const tz = `$${params.length}`;
   return (await db().query(
     `WITH v AS (SELECT p.published_at, p.is_trial_reel, p.platform, ${latestValueSql("views")} AS views, ${latestValueSql("reach")} AS reach,
-                  coalesce(${latestValueSql("interactions")}, ${latestValueSql("likes")} + coalesce(${latestValueSql("comments")},0)) AS eng
-                FROM publications p JOIN social_accounts a ON a.id = p.social_account_id WHERE ${w})
-     SELECT extract(epoch FROM date_trunc('week', published_at)) * 1000 AS wk,
+                  s.views AS snap_views, s.eng AS snap_eng
+                FROM publications p JOIN social_accounts a ON a.id = p.social_account_id ${snapshotJoinSql()} WHERE ${w})
+     SELECT extract(epoch FROM (date_trunc('week', published_at AT TIME ZONE ${tz}) AT TIME ZONE ${tz})) * 1000 AS wk,
             count(*) FILTER (WHERE NOT is_trial_reel)::int AS regular, count(*) FILTER (WHERE is_trial_reel)::int AS trial,
             sum(views)::float8 AS views, sum(reach)::float8 AS reach, percentile_cont(0.5) WITHIN GROUP (ORDER BY views)::float8 AS "medianViews",
-            CASE WHEN sum(views) FILTER (WHERE eng IS NOT NULL) > 0 THEN (sum(eng) / sum(views) FILTER (WHERE eng IS NOT NULL) * 100)::float8 END AS "engRate",
+            CASE WHEN sum(snap_views) FILTER (WHERE snap_eng IS NOT NULL) > 0 THEN (sum(snap_eng) FILTER (WHERE snap_views IS NOT NULL) / sum(snap_views) FILTER (WHERE snap_eng IS NOT NULL) * 100)::float8 END AS "engRate",
             count(views)::int AS n
      FROM v GROUP BY 1 ORDER BY 1`,
     params,

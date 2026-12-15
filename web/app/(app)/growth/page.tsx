@@ -25,7 +25,8 @@ export default async function GrowthPage({ searchParams }: { searchParams: SP })
   const last7 = withNet.slice(-7);
   const avgNet7 = last7.length ? last7.reduce((s, d) => s + (d.net as number), 0) / last7.length : null;
   const sum = (xs: Array<number | null>) => xs.reduce<number>((s, x) => s + (x ?? 0), 0);
-  const inRange = days.filter((d) => !ctx.start || d.day >= ctx.start.toISOString().slice(0, 10));
+  const endDay = new Date(ctx.end.getTime() - 1).toISOString().slice(0, 10);
+  const inRange = days.filter((d) => (!ctx.start || d.day >= ctx.start.toISOString().slice(0, 10)) && d.day <= endDay);
   const follows = sum(inRange.filter((d) => !d.suspect).map((d) => d.follows));
   const unf = inRange.filter((d) => d.unfollows !== null);
   const unfollows = sum(unf.map((d) => d.unfollows));
@@ -63,16 +64,17 @@ export default async function GrowthPage({ searchParams }: { searchParams: SP })
         actions={<ButtonLink href="/settings#goals">Edit goals</ButtonLink>} />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <KpiCard label="Instagram followers" value={fmtInt(current.instagram)} compare={false} source={ig?.followers ? `Observed ${fmtDate(ig.followers.observedAt, true)}` : "Not observed"} />
-        <KpiCard label={`Follows · ${ctx.label}`} value={fmtInt(follows)} compare={false} source={`${inRange.filter((d) => !d.suspect && d.follows !== null).length} reported days; suspect days excluded`} />
-        <KpiCard label={`Unfollows · ${ctx.label}`} value={unf.length ? fmtInt(unfollows) : "—"} compare={false} source={unf.length ? `${unf.length} days with unfollow data (Instagram reports ~30 days)` : "Instagram hasn't reported unfollows for this period"} />
-        <KpiCard label={`Net · ${ctx.label}`} value={netIn.length ? fmtSigned(sum(netIn.map((d) => d.net))) : "—"} compare={false} source={`${netIn.length} days with both follows and unfollows`} />
-        <KpiCard label="Velocity (7-day avg net)" value={avgNet7 === null ? "—" : `${fmtSigned(Math.round(avgNet7))}/day`} compare={false} source={avgNet30 === null ? "" : `30-day average ${fmtSigned(Math.round(avgNet30))}/day`} />
+        <KpiCard label={`Instagram follows · ${ctx.label}`} value={fmtInt(follows)} compare={false} source={`${inRange.filter((d) => !d.suspect && d.follows !== null).length} reported days; suspect days excluded`} />
+        <KpiCard label={`Instagram unfollows · ${ctx.label}`} value={unf.length ? fmtInt(unfollows) : "—"} compare={false} source={unf.length ? `${unf.length} days with unfollow data (Instagram reports ~30 days)` : "Instagram hasn't reported unfollows for this period"} />
+        <KpiCard label={`Instagram net · ${ctx.label}`} value={netIn.length ? fmtSigned(sum(netIn.map((d) => d.net))) : "—"} compare={false} source={`${netIn.length} days with both follows and unfollows`} />
+        <KpiCard label="Instagram velocity (7-day avg net)" value={avgNet7 === null ? "—" : `${fmtSigned(Math.round(avgNet7))}/day`} compare={false} source={avgNet30 === null ? "" : `30-day average ${fmtSigned(Math.round(avgNet30))}/day`} />
       </div>
 
       <Card>
         <CardHeader title="Goals" subtitle={saved ? "Configured in Settings" : "Default goal (100,000). Set targets and dates in Settings."} />
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-          {(Object.keys(goals) as GoalKey[]).map((k) => {
+          {ctx.platform && !goals[ctx.platform] && <p className="text-xs text-muted">No {PLATFORM_LABEL[ctx.platform]} goal is set. Add one in Settings.</p>}
+          {(Object.keys(goals) as GoalKey[]).filter((k) => !ctx.platform || k === ctx.platform).map((k) => {
             const g = goals[k]!;
             const cur = current[k];
             const left = cur === null ? null : Math.max(0, g.target - cur);

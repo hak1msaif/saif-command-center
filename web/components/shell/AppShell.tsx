@@ -26,6 +26,8 @@ interface Props {
   roleRank: number;
   initialCollapsed: boolean;
   lastSync: string | null;
+  /** Worst collection-job health (success / skipped / partial / stale / failed); null before any job has run. */
+  syncHealth: "success" | "skipped" | "partial" | "stale" | "failed" | null;
   ctx: { range: string; platform: string | null; compare: boolean; from?: string; to?: string };
   signOut: () => Promise<void>;
   dqOpen: number;
@@ -42,7 +44,7 @@ function agoText(iso: string | null): string {
   return `${Math.round(s / 86_400)} d ago`;
 }
 
-export function AppShell({ children, user, roleRank, initialCollapsed, lastSync, ctx, signOut, dqOpen }: Props) {
+export function AppShell({ children, user, roleRank, initialCollapsed, lastSync, ctx, signOut, dqOpen, syncHealth }: Props) {
   const [collapsed, setCollapsed] = useState(initialCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
@@ -151,7 +153,7 @@ export function AppShell({ children, user, roleRank, initialCollapsed, lastSync,
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar onMenu={() => setMobileOpen(true)} lastSync={lastSync} ctx={ctx} />
+        <TopBar onMenu={() => setMobileOpen(true)} lastSync={lastSync} ctx={ctx} health={syncHealth} />
         <main id="main" className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8">
           <div className="mx-auto w-full max-w-[1600px]">{children}</div>
         </main>
@@ -160,7 +162,7 @@ export function AppShell({ children, user, roleRank, initialCollapsed, lastSync,
   );
 }
 
-function TopBar({ onMenu, lastSync, ctx: saved }: { onMenu: () => void; lastSync: string | null; ctx: Props["ctx"] }) {
+function TopBar({ onMenu, lastSync, ctx: saved, health }: { onMenu: () => void; lastSync: string | null; ctx: Props["ctx"]; health: Props["syncHealth"] }) {
   const router = useRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
@@ -217,10 +219,11 @@ function TopBar({ onMenu, lastSync, ctx: saved }: { onMenu: () => void; lastSync
             <input type="checkbox" checked={ctx.compare} onChange={(e) => apply({ compare: e.target.checked ? undefined : "0" })} className="accent-[#dc2626]" />
             vs previous
           </label>
-          <span className="hidden items-center gap-1.5 whitespace-nowrap text-2xs text-muted md:flex" title={lastSync ? `Last successful data collection: ${new Date(lastSync).toLocaleString()}` : "No successful sync yet"}>
-            <span className={`size-1.5 rounded-full ${syncAge === null ? "bg-faint" : syncAge < 3 ? "bg-good" : "bg-warn"}`} aria-hidden />
-            Synced {agoText(lastSync)}
-          </span>
+          <Link href="/integrations" className="hidden items-center gap-1.5 whitespace-nowrap rounded-md px-1 text-2xs text-muted hover:text-ink md:flex"
+            title={`${lastSync ? `Last successful data collection: ${new Date(lastSync).toLocaleString()}` : "No successful sync yet"}${health && health !== "success" ? ` · at least one collection job is ${health}` : ""}`}>
+            <span className={`size-1.5 rounded-full ${health === "failed" ? "bg-bad" : health === "partial" || health === "stale" ? "bg-warn" : syncAge === null ? "bg-faint" : syncAge < 3 ? "bg-good" : "bg-warn"}`} aria-hidden />
+            Synced {agoText(lastSync)}{health === "failed" ? " · a job failed" : health === "partial" ? " · partial" : health === "stale" ? " · stale" : ""}
+          </Link>
         </div>
       </div>
       {range === "custom" && (

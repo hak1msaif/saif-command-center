@@ -79,7 +79,14 @@ export async function accountIntervals(accountId: string, metrics?: string[]): P
      WHERE o.social_account_id = $1 AND o.publication_id IS NULL AND o.kind = 'interval' AND o.metric_name <> 'account_follows_and_unfollows' AND ${VALID}${extra}
      ORDER BY o.metric_name, o.breakdown, o.interval_start, o.interval_end, o.observed_at DESC`,
     params,
-  )).rows;
+  )).rows.map((r) => ({ ...r, breakdown: normalizeBreakdown(r.breakdown) }));
+}
+
+/** The Buzzfy import labelled the follower split of reach "follow_type"; the live API rows use "follower_type". Treat them as one key. */
+function normalizeBreakdown(b: Record<string, string>): Record<string, string> {
+  if (!b || !("follow_type" in b)) return b;
+  const { follow_type, ...rest } = b;
+  return { ...rest, follower_type: follow_type };
 }
 
 export interface DistRow { metric: string; breakdown: Record<string, string>; value: number; start: Date | null; end: Date | null; observedAt: Date; source: string }

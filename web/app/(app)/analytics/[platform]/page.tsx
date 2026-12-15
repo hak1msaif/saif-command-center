@@ -96,7 +96,7 @@ export default async function PlatformPage({ params, searchParams }: { params: P
     const reach = await accountPeriod(acct.id, "account_reach", {}, ctx.start, ctx.end);
     const split = (metric: string, key: string) => ["FOLLOWER", "NON_FOLLOWER"].map((t) => latestWindow(metric, { [key]: t })?.value ?? null);
     const [vf, vnf] = split("account_views", "follower_type");
-    const [rf, rnf] = split("account_reach", "follow_type");
+    const [rf, rnf] = split("account_reach", "follower_type");
     const formats = ["REELS", "STORY", "CAROUSEL_CONTAINER"].map((f) => ({ f, views: latestWindow("account_views", { media_product_type: f })?.value ?? null, reach: latestWindow("account_reach", { media_product_type: f })?.value ?? null }));
     extra = (
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
