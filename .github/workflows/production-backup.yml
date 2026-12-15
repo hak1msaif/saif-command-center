@@ -49,14 +49,15 @@ jobs:
              UNION ALL SELECT 'metric_observations', count(*) FROM metric_observations UNION ALL SELECT 'app_users', count(*) FROM app_users
              UNION ALL SELECT 'import_batches', count(*) FROM import_batches ORDER BY 1"
           NAME=saif-restore-test-\$\$
-          docker run -d --rm --name \$NAME -e POSTGRES_PASSWORD=restoretest -e POSTGRES_USER=saif -e POSTGRES_DB=saif postgres:16 >/dev/null
+          docker run -d --rm --name \$NAME -e POSTGRES_PASSWORD=restoretest -e POSTGRES_USER=saif -e POSTGRES_DB=saif postgres:16 >/dev/null </dev/null
           trap "docker rm -f \$NAME >/dev/null 2>&1 || true" EXIT
-          for i in \$(seq 1 30); do docker exec \$NAME pg_isready -U saif -d saif >/dev/null 2>&1 && break; sleep 2; done
+          for i in \$(seq 1 30); do docker exec \$NAME pg_isready -U saif -d saif >/dev/null 2>&1 </dev/null && break; sleep 2; done
           sleep 2
           docker exec -i \$NAME pg_restore -U saif -d saif --no-owner --exit-on-error < backups/$FILE
-          docker exec \$NAME psql -U saif -d saif -Atc "\$Q" > /tmp/restored.txt
+          docker exec \$NAME psql -U saif -d saif -Atc "\$Q" > /tmp/restored.txt </dev/null
+          # Commands get </dev/null so they can't swallow the rest of this script from stdin.
           # Live counts taken after the dump can only be >= (append-only data); report both.
-          docker compose exec -T db psql -U saif -d saif -Atc "\$Q" > /tmp/live.txt
+          docker compose exec -T db psql -U saif -d saif -Atc "\$Q" > /tmp/live.txt </dev/null
           echo "table|restored|live"
           join -t'|' /tmp/restored.txt /tmp/live.txt
           awk -F'|' 'NR==FNR{r[\$1]=\$2;next} (\$1 in r) && r[\$1]>\$2 {bad=1} END{exit bad}' /tmp/restored.txt /tmp/live.txt
