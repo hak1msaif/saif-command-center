@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "../db";
 import type { Ctx, Platform } from "../context";
 import { latestValueSql, snapshotJoinSql } from "./metrics";
-import { type Account, type FollowDay, accountIntervals, followDays, ownedAccounts } from "./accounts";
+import { type Account, type FollowDay, PREFER_LIVE, accountIntervals, followDays, ownedAccounts } from "./accounts";
 
 const DAY = 86_400_000;
 const VALID = `o.quality <> 'rejected' AND NOT EXISTS (SELECT 1 FROM metric_observations c WHERE c.supersedes_id = o.id)`;
@@ -154,7 +154,7 @@ export async function accountDaily(accountId: string, metrics: string[], start: 
      FROM metric_observations o
      WHERE o.social_account_id = $1 AND o.publication_id IS NULL AND o.metric_name = ANY($2) AND o.breakdown = '{}'::jsonb
        AND o.interval_end - o.interval_start = interval '1 day' AND ${VALID}${w}
-     ORDER BY o.metric_name, o.interval_start, o.observed_at DESC`,
+     ORDER BY o.metric_name, o.interval_start, ${PREFER_LIVE}, o.observed_at DESC`,
     params,
   )).rows.map((r) => ({ ...r, t: Number(r.t) })) as Array<{ metric: string; t: number; value: number; quality: string }>;
 }
