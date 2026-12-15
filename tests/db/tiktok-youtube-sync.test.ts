@@ -151,3 +151,12 @@ describe("freshAccessToken", () => {
     expect((await q("SELECT status FROM platform_integrations WHERE id=$1", [id]))[0].status).toBe("expired");
   });
 });
+
+describe("value sign rule", () => {
+  it("allows negative net interval values but refuses negative cumulative counters", async () => {
+    const acct = (await q("SELECT id FROM social_accounts WHERE platform='youtube' LIMIT 1"))[0].id;
+    const base = "INSERT INTO metric_observations (platform, social_account_id, metric_name, kind, value, observed_at, interval_start, interval_end, source, quality, dedupe_key) VALUES ('youtube',$1,$2,$3,$4,now(),$5,$6,'youtube_analytics_api','ok',$7)";
+    await db.query(base, [acct, "yta_likes", "interval", -2, "2026-12-01T08:00:00Z", "2026-12-02T08:00:00Z", "neg-interval"]);
+    await expect(db.query(base, [acct, "data_viewCount", "cumulative", -1, null, null, "neg-cumulative"])).rejects.toThrow(/metric_observations_value_sign/);
+  });
+});

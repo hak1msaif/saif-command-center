@@ -18,6 +18,7 @@ import { freshAccessToken } from "../src/connectors/tokens.ts";
 import { YouTubeClient, refreshGoogleToken } from "../src/connectors/youtube.ts";
 import { syncYouTube } from "../src/connectors/youtubeSync.ts";
 import { loadKey } from "../src/security/crypto.ts";
+import { detectDataQuality } from "../src/quality/detect.ts";
 
 const env = process.env;
 if (!env.DATABASE_URL) throw new Error("DATABASE_URL is required");
@@ -81,6 +82,8 @@ const JOBS: Job[] = [
       return ids.length ? out : "not connected";
     },
   },
+  // Data-quality checks (counter decreases, stale/never-synced integrations, missing thumbnails). Writes issues only.
+  { name: "quality", everyMin: 60, lockId: 7401, run: (db, now) => detectDataQuality(db, now) },
 ];
 
 /** Whether a job is due. Runs are persisted in system_logs so restarts don't re-run everything; a job that was
