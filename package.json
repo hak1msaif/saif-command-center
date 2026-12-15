@@ -15,7 +15,8 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "budget": "tsx scripts/polling-budget.ts",
     "import:buzzfy": "tsx scripts/import-buzzfy.ts",
-    "confirm:trials": "tsx scripts/confirm-trial-reels.ts"
+    "confirm:trials": "tsx scripts/confirm-trial-reels.ts",
+    "start": "tsx src/server.ts"
   },
   "dependencies": {
     "csv-parse": "^7.0.3",
