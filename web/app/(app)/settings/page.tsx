@@ -1,0 +1,52 @@
+import { requireUser } from "../../../lib/session";
+import { getGoals } from "../../../lib/data/settings";
+import { TZ } from "../../../lib/format";
+import { Card, CardHeader, Notice, PageHeader, buttonCls } from "../../../components/ui";
+import { saveGoals } from "./actions";
+
+export const metadata = { title: "Settings" };
+
+const LABEL = { combined: "Combined (all platforms)", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" } as const;
+
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
+  const [user, { goals, saved }, sp] = await Promise.all([requireUser("viewer"), getGoals(), searchParams]);
+  const owner = user.role === "owner";
+  const input = "h-8 w-full rounded-lg border border-line bg-sidebar px-2 text-xs outline-none focus:border-accent disabled:opacity-60";
+  return (
+    <div className="max-w-4xl space-y-4">
+      <PageHeader title="Settings" />
+      {sp.saved && <Notice tone="good">Goals saved.</Notice>}
+      <Card>
+        <div id="goals" />
+        <CardHeader title="Follower goals" subtitle={saved ? "Used by the Executive Overview and Growth Intelligence." : "Not saved yet: the dashboard uses a default 100,000 goal."} />
+        <form action={saveGoals} className="space-y-3">
+          <div className="hidden grid-cols-[1fr_10rem_10rem] gap-3 text-2xs uppercase tracking-wide text-faint sm:grid"><span>Goal</span><span>Target followers</span><span>Target date (optional)</span></div>
+          {(Object.keys(LABEL) as Array<keyof typeof LABEL>).map((k) => (
+            <div key={k} className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[1fr_10rem_10rem] sm:gap-3">
+              <label htmlFor={`${k}_target`} className="col-span-2 text-xs sm:col-span-1">{LABEL[k]}{k === "combined" && <span className="block text-2xs text-faint">Sum of platform counts, not unique people</span>}</label>
+              <input id={`${k}_target`} name={`${k}_target`} inputMode="numeric" defaultValue={goals[k]?.target ?? ""} placeholder="No goal" className={input} disabled={!owner} aria-label={`${LABEL[k]} target`} />
+              <input name={`${k}_by`} type="date" defaultValue={goals[k]?.by ?? ""} className={input} disabled={!owner} aria-label={`${LABEL[k]} target date`} />
+            </div>
+          ))}
+          {owner ? <button className={buttonCls("primary")}>Save goals</button> : <p className="text-xs text-muted">Only the owner can change goals.</p>}
+        </form>
+      </Card>
+      <Card>
+        <CardHeader title="Display" />
+        <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+          <div><dt className="text-faint">Time zone</dt><dd className="mt-0.5">{TZ} (server setting DISPLAY_TIMEZONE)</dd></div>
+          <div><dt className="text-faint">Date range and platform</dt><dd className="mt-0.5">Chosen in the top bar and remembered in this browser.</dd></div>
+        </dl>
+      </Card>
+      <Card>
+        <CardHeader title="Account" />
+        <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+          <div><dt className="text-faint">Name</dt><dd className="mt-0.5">{user.displayName}</dd></div>
+          <div><dt className="text-faint">Email</dt><dd className="mt-0.5 break-all">{user.email}</dd></div>
+          <div><dt className="text-faint">Role</dt><dd className="mt-0.5 capitalize">{user.role}</dd></div>
+        </dl>
+        <p className="mt-3 text-2xs text-faint">Password changes are done on the server with <code>npm run owner:set</code>. Sessions expire after 12 hours.</p>
+      </Card>
+    </div>
+  );
+}

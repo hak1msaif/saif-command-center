@@ -1,81 +1,78 @@
+import { RefreshCw, Link2, ChevronDown } from "lucide-react";
 import { googleConfig, redirectUri, tiktokConfig } from "../../../lib/oauth";
 import { requireUser } from "../../../lib/session";
-import { integrations, quotaToday } from "../../../lib/queries";
-import { PLATFORM_LABEL, ago, fmtDate } from "../../../lib/format";
-import { Card, StatusPill } from "../../../lib/ui";
+import { accountConnections, quotaWindows, CONN_LABEL, CONN_TONE, PROVIDER_JOBS, type AccountConnection } from "../../../lib/data/integrations";
+import { PLATFORM_LABEL, ago, fmtDate, fmtInt } from "../../../lib/format";
+import { Badge, Card, CardHeader, Notice, PageHeader, Progress, buttonCls } from "../../../components/ui";
+import { PlatformIcon } from "../../../components/platform";
+import { requestSync } from "./actions";
+
+export const metadata = { title: "Integrations" };
 
 const MESSAGES: Record<string, string> = {
   state_mismatch: "Sign-in didn't match the request that started it. Try again.",
   sign_in_expired: "The sign-in took too long. Try again.",
   access_denied: "Access wasn't granted on the platform's consent screen.",
-  tiktok_exchange_failed: "TikTok rejected the sign-in. Check the redirect URI is registered exactly as shown below.",
-  google_exchange_failed: "Google rejected the sign-in. Check the redirect URI is registered exactly as shown below.",
+  tiktok_exchange_failed: "TikTok rejected the sign-in. Check the redirect URI is registered exactly as shown in technical details.",
+  google_exchange_failed: "Google rejected the sign-in. Check the redirect URI is registered exactly as shown in technical details.",
   tiktok_not_configured: "TikTok app keys aren't set on the server.",
   google_not_configured: "Google app keys aren't set on the server.",
   server_missing_encryption_key: "The server has no token encryption key, so tokens can't be stored safely.",
+  unknown_job: "Unknown sync job.",
+};
+const OAUTH: Record<string, "tiktok" | "google" | null> = { instagram: null, tiktok: "tiktok", youtube: "google" };
+const NOTE: Record<string, string> = {
+  instagram: "Media, insights and account totals via the Instagram API. Hourly for the newest 50 posts, daily for 200, full catalog daily.",
+  tiktok: "Profile stats and public counters per video via the Display API, every 6 hours.",
+  youtube: "Channel, uploads and daily Analytics for the newest uploads, every 6 hours. Read-only.",
 };
 
-export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ connected?: string; error?: string }> }) {
+type SP = Promise<Record<string, string | undefined>>;
+
+export default async function IntegrationsPage({ searchParams }: { searchParams: SP }) {
   const user = await requireUser("admin");
-  const [rows, quota, sp] = await Promise.all([integrations(), quotaToday(), searchParams]);
-  const connectors = [
-    { id: "tiktok", label: "TikTok", ready: !!tiktokConfig(), note: "Profile stats and public counters per video (Display API)." },
-    { id: "google", label: "YouTube", ready: !!googleConfig(), note: "Channel, uploads, and daily Analytics per video. Read-only." },
-  ];
+  const [conns, quota, sp] = await Promise.all([accountConnections(), quotaWindows(), searchParams]);
+  const missing = (["instagram", "tiktok", "youtube"] as const).filter((p) => !conns.some((c) => c.platform === p));
+  const ready = { tiktok: !!tiktokConfig(), google: !!googleConfig() };
+  const contradictions = conns.filter((c) => c.state === "awaiting_first_sync" || (c.state === "sync_failed" && c.records === 0));
   return (
-    <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold">Integrations</h1>
-        <p className="text-sm text-muted">Connection health, token lifetimes and API budgets. Tokens are stored encrypted and never shown.</p>
-      </header>
-      {sp.connected && <p className="rounded-md border border-good/40 bg-good/10 px-3 py-2 text-sm text-good">Connected {sp.connected === "youtube" ? "YouTube" : "TikTok"}. The first sync runs within the hour.</p>}
-      {sp.error && <p className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">{MESSAGES[sp.error] ?? `Sign-in failed (${sp.error}).`}</p>}
-      {user.role === "owner" && (
-        <div className="grid gap-4 md:grid-cols-2">
-          {connectors.map((c) => (
-            <Card key={c.id} title={`Connect ${c.label}`}>
-              <p className="text-sm text-muted">{c.note}</p>
-              <p className="mt-2 break-all text-xs text-muted">Redirect URI to register: <code className="text-ink">{redirectUri(c.id as "tiktok" | "google")}</code></p>
-              {c.ready
-                ? <a href={`/api/auth/${c.id}/start`} className="mt-3 inline-block rounded-md bg-oxblood px-3 py-1.5 text-sm font-medium hover:bg-oxblood-bright">Sign in with {c.label}</a>
-                : <p className="mt-3 text-sm text-warn">App keys not set on the server.</p>}
-            </Card>
-          ))}
-        </div>
+    <div className="space-y-4">
+      <PageHeader title="Integrations" subtitle="Account connections, sync health and API budgets. Tokens are stored encrypted and never displayed." />
+      {sp.connected && <Notice tone="good">Connected {sp.connected === "youtube" ? "YouTube" : "TikTok"}. The worker starts the first sync within minutes.</Notice>}
+      {sp.requested && <Notice tone="info">Sync requested for <b>{sp.requested}</b>. The worker picks it up on its next check (about a minute); refresh to see the result.</Notice>}
+      {sp.error && <Notice tone="warn">{MESSAGES[sp.error] ?? `Sign-in failed (${sp.error}).`}</Notice>}
+      {contradictions.length > 0 && (
+        <Notice tone="info">
+          A job that runs successfully is not the same as data arriving. {contradictions.map((c) => PLATFORM_LABEL[c.platform]).join(" and ")} {contradictions.length === 1 ? "is" : "are"} signed in but{" "}
+          {contradictions.every((c) => c.state === "awaiting_first_sync") ? "hasn't completed a first sync yet, so no data is shown." : "no records have been imported yet."} Each card shows records actually imported.
+        </Notice>
       )}
-      <div className="overflow-x-auto rounded-xl border border-line">
-        <table className="w-full text-sm">
-          <thead className="bg-charcoal text-left text-muted">
-            <tr>{["Account", "Provider", "Status", "Token", "Last sync", "Scopes", "Last error"].map((h) => <th key={h} className="px-3 py-2 font-normal">{h}</th>)}</tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id} className="border-t border-line align-top">
-                <td className="px-3 py-2">{PLATFORM_LABEL[r.platform]} <span className="text-muted">@{r.handle.replace(/^@/, "")}</span></td>
-                <td className="px-3 py-2 text-muted">{r.provider} {r.apiVersion}</td>
-                <td className="px-3 py-2"><StatusPill status={r.status} /></td>
-                <td className="px-3 py-2 text-muted">
-                  {!r.hasToken ? "env / none stored" : r.accessExpiresAt ? `access until ${fmtDate(r.accessExpiresAt, true)}` : "no expiry"}
-                  {r.refreshExpiresAt && <div>sign-in valid until {fmtDate(r.refreshExpiresAt)}</div>}
-                </td>
-                <td className="px-3 py-2 text-muted">{ago(r.lastSyncAt)}</td>
-                <td className="max-w-xs px-3 py-2 text-xs text-muted">{r.scopes.join(", ") || "—"}</td>
-                <td className="max-w-sm px-3 py-2 text-xs text-warn">{r.lastError ?? ""}</td>
-              </tr>
-            ))}
-            {rows.length === 0 && <tr><td colSpan={7} className="px-3 py-8 text-center text-muted">No integrations yet.</td></tr>}
-          </tbody>
-        </table>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        {conns.map((c) => <AccountCard key={c.accountId} c={c} owner={user.role === "owner"} oauthReady={OAUTH[c.platform] ? ready[OAUTH[c.platform]!] : false} />)}
+        {missing.map((p) => (
+          <Card key={p} className="flex flex-col">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5"><span className="flex size-10 items-center justify-center rounded-lg bg-white/5"><PlatformIcon platform={p} className="size-5" /></span>
+                <div><p className="text-sm font-semibold">{PLATFORM_LABEL[p]}</p><p className="text-xs text-muted">Not connected</p></div></div>
+              <Badge tone="neutral" dot>{CONN_LABEL.disconnected}</Badge>
+            </div>
+            <p className="mt-3 flex-1 text-xs text-muted">{NOTE[p]}</p>
+            {user.role === "owner" && OAUTH[p] && (ready[OAUTH[p]!]
+              ? <a href={`/api/auth/${OAUTH[p]}/start`} className={`${buttonCls("primary")} mt-4 w-fit`}><Link2 className="size-3.5" /> Connect {PLATFORM_LABEL[p]}</a>
+              : <p className="mt-4 text-xs text-warn">App keys aren&apos;t set on the server.</p>)}
+          </Card>
+        ))}
       </div>
-      <Card title="API budget (current windows)">
-        {quota.length === 0 ? <p className="text-sm text-muted">No usage recorded yet.</p> : (
-          <ul className="space-y-2 text-sm">
+      <Card>
+        <CardHeader title="API budget (current windows)" subtitle="Usage the connectors have recorded against each platform's limits" />
+        {quota.length === 0 ? <p className="text-xs text-muted">No usage recorded in the last two days.</p> : (
+          <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {quota.map((q) => {
-              const pct = Math.min(100, Math.round((q.used / q.limit) * 100));
+              const pct = Math.min(100, (q.used / q.limit) * 100);
               return (
-                <li key={`${q.provider}-${q.windowKind}`}>
-                  <div className="flex justify-between"><span>{q.provider} · per {q.windowKind}</span><span className="tabular text-muted">{q.used.toLocaleString("en-US")} / {q.limit.toLocaleString("en-US")}</span></div>
-                  <div className="mt-1 h-1.5 rounded bg-line"><div className={`h-1.5 rounded ${pct > 80 ? "bg-warn" : "bg-good"}`} style={{ width: `${pct}%` }} /></div>
+                <li key={`${q.provider}-${q.windowKind}`} className="text-xs">
+                  <div className="mb-1 flex justify-between gap-2"><span className="truncate">{q.provider} · per {q.windowKind}</span><span className="num text-muted">{fmtInt(q.used)} / {fmtInt(q.limit)}</span></div>
+                  <Progress value={pct} tone={pct > 80 ? "warn" : "good"} label={`${q.provider} budget`} />
                 </li>
               );
             })}
@@ -83,5 +80,78 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         )}
       </Card>
     </div>
+  );
+}
+
+function AccountCard({ c, owner, oauthReady }: { c: AccountConnection; owner: boolean; oauthReady: boolean }) {
+  const oauth = OAUTH[c.platform];
+  const jobs = [...new Set(c.providers.flatMap((p) => PROVIDER_JOBS[p.provider]?.jobs ?? []))];
+  const jobRows = c.providers.flatMap((p) => p.jobs).filter((j, i, a) => a.findIndex((x) => x.job === j.job) === i);
+  const scopes = [...new Set(c.providers.flatMap((p) => p.scopes))];
+  const tokenExpiry = c.providers.map((p) => p.refreshExpiresAt ?? p.accessExpiresAt).filter(Boolean).sort()[0];
+  const failures = Math.max(0, ...c.providers.map((p) => p.consecutiveFailures));
+  const health = c.state === "synced" ? (failures ? "Degraded" : "Healthy") : c.state === "awaiting_first_sync" ? "Pending" : c.state === "stale" ? "Delayed" : "Needs attention";
+  return (
+    <Card className="flex flex-col">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white/5"><PlatformIcon platform={c.platform} className="size-5" /></span>
+          <div className="min-w-0"><p className="text-sm font-semibold">{PLATFORM_LABEL[c.platform]}</p><p className="truncate text-xs text-muted">@{c.handle.replace(/^@/, "")}{c.displayName && c.displayName !== c.handle ? ` · ${c.displayName}` : ""}</p></div>
+        </div>
+        <Badge tone={CONN_TONE[c.state]} dot>{CONN_LABEL[c.state]}</Badge>
+      </div>
+      <p className="mt-3 text-xs leading-relaxed text-muted">{c.reason}</p>
+      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+        <div><dt className="text-faint">Authorization</dt><dd className="mt-0.5">{c.state === "auth_expired" ? <span className="text-bad">Expired</span> : c.providers.length ? (tokenExpiry ? `Valid until ${fmtDate(tokenExpiry)}` : "Valid, no expiry") : "None"}</dd></div>
+        <div><dt className="text-faint">Last successful collection</dt><dd className="mt-0.5">{c.lastSuccess ? <span title={fmtDate(c.lastSuccess, true)}>{ago(c.lastSuccess)}</span> : "Never"}</dd></div>
+        <div><dt className="text-faint">Records imported (API)</dt><dd className="num mt-0.5">{fmtInt(c.records)} <span className="text-faint">· {fmtInt(c.posts)} posts</span></dd></div>
+        <div><dt className="text-faint">Connection health</dt><dd className="mt-0.5">{health}{failures ? <span className="text-warn"> · {failures} failed in a row</span> : ""}</dd></div>
+        {c.importedRecords > 0 && <div className="col-span-2"><dt className="text-faint">Historical import</dt><dd className="num mt-0.5">{fmtInt(c.importedRecords)} records from Buzzfy export{c.lastImportAt ? `, ${fmtDate(c.lastImportAt)}` : ""}</dd></div>}
+      </dl>
+      <div className="mt-4">
+        <p className="mb-1.5 text-xs text-faint">Permissions</p>
+        {scopes.length ? <div className="flex flex-wrap gap-1">{scopes.map((s) => <Badge key={s} className="max-w-full truncate font-mono !text-[10px]" title={s}>{s.replace(/^https:\/\/www\.googleapis\.com\/auth\//, "")}</Badge>)}</div>
+          : <p className="text-xs text-muted">{c.platform === "instagram" ? "Server-managed system token (scopes checked by the Instagram live check)." : "No scopes recorded."}</p>}
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
+        {jobs.map((j) => (
+          <form key={j} action={requestSync}>
+            <input type="hidden" name="job" value={j} />
+            <button className={buttonCls("secondary")} disabled={c.state === "auth_expired" || c.state === "disconnected"} title={`Ask the worker to run ${j} now`}><RefreshCw className="size-3.5" /> Sync {j.includes(":") ? j.split(":")[1] : "now"}</button>
+          </form>
+        ))}
+        {owner && oauth && (oauthReady
+          ? <a href={`/api/auth/${oauth}/start`} className={buttonCls(c.state === "auth_expired" || c.state === "disconnected" ? "primary" : "ghost")}><Link2 className="size-3.5" /> Reconnect</a>
+          : <span className="text-xs text-warn">App keys not set on the server</span>)}
+        {c.platform === "instagram" && <span className="self-center text-2xs text-faint">Instagram uses a server-managed token; reconnecting is done in Meta settings.</span>}
+      </div>
+      <details className="group mt-4 rounded-lg border border-line bg-sidebar">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-xs text-muted hover:text-ink">Technical details <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" /></summary>
+        <div className="space-y-3 border-t border-line p-3 text-2xs text-muted">
+          {c.providers.map((p) => (
+            <div key={p.id} className="space-y-0.5">
+              <p className="font-medium text-ink">{p.providerLabel} <span className="font-normal text-faint">{p.apiVersion ?? ""}</span></p>
+              <p>DB status: <code>{p.status}</code> · state: {CONN_LABEL[p.state]} · stored token: {p.hasToken ? "yes (encrypted)" : "no (env)"}</p>
+              <p>Access expires: {fmtDate(p.accessExpiresAt, true)} · sign-in expires: {fmtDate(p.refreshExpiresAt, true)}</p>
+              <p className="num">Records: {fmtInt(p.records)} observations across {fmtInt(p.publicationsSeen)} posts · last record {ago(p.lastRecordAt)}</p>
+              {p.lastError && <p className="break-words text-warn">Last error: {p.lastError}</p>}
+            </div>
+          ))}
+          {jobRows.length > 0 && (
+            <table className="w-full">
+              <thead><tr className="text-left text-faint"><th className="py-1 font-normal">Job</th><th className="py-1 font-normal">Last run</th><th className="py-1 font-normal">Outcome</th><th className="py-1 font-normal">Last success</th></tr></thead>
+              <tbody>{jobRows.map((j) => (
+                <tr key={j.job} className="border-t border-line align-top">
+                  <td className="py-1 pr-2 font-mono">{j.job}</td><td className="py-1 pr-2">{ago(j.lastAt)}</td>
+                  <td className="py-1 pr-2">{j.outcome === "failed" ? <span className="text-warn" title={j.error ?? ""}>failed</span> : j.outcome === "skipped" ? `skipped (${j.reason ?? "not configured"})` : j.outcome}</td>
+                  <td className="py-1">{j.lastOkAt ? ago(j.lastOkAt) : "never"}{j.requestedAt && j.requestedAt > j.lastAt ? " · sync requested" : ""}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          )}
+          {oauth && <p className="break-all">Redirect URI: <code className="text-ink">{redirectUri(oauth)}</code></p>}
+        </div>
+      </details>
+    </Card>
   );
 }
