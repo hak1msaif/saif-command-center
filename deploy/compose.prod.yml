@@ -45,6 +45,7 @@ services:
       DATABASE_URL: postgres://saif:${POSTGRES_PASSWORD}@db:5432/saif
       APP_VERSION: ${IMAGE_TAG:-latest}
       PORT: "3000"
+      HOSTNAME: 0.0.0.0
     depends_on:
       migrate: { condition: service_completed_successfully }
 

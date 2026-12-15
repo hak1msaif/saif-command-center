@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+/* SAIF brand palette */
+@theme {
+  --color-obsidian: #09090b;
+  --color-charcoal: #111113;
+  --color-panel: #18181b;
+  --color-line: #27272a;
+  --color-ink: #fafafa;
+  --color-muted: #a1a1aa;
+  --color-oxblood: #701e25;
+  --color-oxblood-bright: #9b2a33;
+  --color-good: #22c55e;
+  --color-warn: #f59e0b;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
+}
+
+html { color-scheme: dark; }
+body { background: var(--color-obsidian); color: var(--color-ink); font-family: var(--font-sans); }
+.tabular { font-variant-numeric: tabular-nums; }

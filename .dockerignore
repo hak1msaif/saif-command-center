@@ -6,3 +6,5 @@ dist
 tests
 docs
 *.log
+web/node_modules
+web/.next

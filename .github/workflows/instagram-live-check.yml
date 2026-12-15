@@ -1,0 +1,60 @@
+# Manual only. Runs the real Instagram connector against @hak1msaif using the repo secrets, into a throwaway
+# Postgres, and writes a summary (no secrets) to the job page. Nothing is persisted and nothing is published.
+name: Instagram live check
+on:
+  workflow_dispatch:
+    inputs:
+      media:
+        description: "Newest media items to discover"
+        default: "50"
+      insights:
+        description: "Of those, how many get insights calls"
+        default: "25"
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: saif
+          POSTGRES_PASSWORD: saif_dev
+          POSTGRES_DB: saif_live
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U saif" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://saif:saif_dev@localhost:5432/saif_live
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run db:migrate
+      - name: Sync Instagram
+        env:
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          META_APP_ID: "1195701406363625"
+          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+          INSTAGRAM_USER_ID: "17841404198468552"
+        run: |
+          set -o pipefail
+          npm run -s sync:instagram -- --media "${{ inputs.media }}" --insights "${{ inputs.insights }}" | tee summary.json
+      - name: Verify stored data
+        if: always()
+        run: |
+          {
+            echo '## Instagram live check'
+            echo '```json'
+            cat summary.json || true
+            echo '```'
+            echo '### Stored observations by metric'
+            echo '```'
+            psql "$DATABASE_URL" -c "select metric_name, count(*), min(quality::text) from metric_observations group by 1 order by 1;" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
