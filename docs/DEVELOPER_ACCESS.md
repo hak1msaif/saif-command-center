@@ -43,5 +43,8 @@ Owner's spending ceiling: **$25/month per provider**. No credits were bought whi
   monthly limit is **$0**, so nothing extra is charged. Raise it to at most $25 only if the included usage runs out.
   Key "saif-command-center" (Grok API type), expires after 180 days (about 2027-06-13). Secret: `XAI_API_KEY`.
 
-When the app gets a hosted domain, add the hosted callback URLs next to the localhost ones in both consoles
-(TikTok: switch to/add the Web platform with an https URI).
+## Hosted callbacks (added 2026-12-15)
+- Google web client redirect URIs: `http://localhost:3000/api/auth/google/callback` and `https://app.closingsaif.com/api/auth/google/callback`;
+  `closingsaif.com` is an authorized domain on the consent screen.
+- TikTok sandbox "Saif Personal": Web and Desktop platforms both on. Login Kit Web redirect `https://app.closingsaif.com/api/auth/tiktok/callback`
+  (Desktop keeps the localhost one). No URL-prefix verification was requested.
