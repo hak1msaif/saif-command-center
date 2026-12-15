@@ -83,14 +83,13 @@ jobs:
           \echo '   breakdown values'
           SELECT metric_name, breakdown, count(*) FROM metric_observations
           WHERE metric_name IN ('account_reach','account_views','account_follows_and_unfollows') AND breakdown <> '{}'::jsonb GROUP BY 1,2 ORDER BY 1,2;
-          \echo '== dashboard check 6: Instagram daily account totals, last 30 UTC days, before (PR 3) vs after (PR 4) de-duplication'
+          \echo '== dashboard check 6: Instagram daily account totals, all days, before (PR 3) vs after (PR 4) de-duplication'
           CREATE TEMP VIEW dd AS
             SELECT o.metric_name, o.breakdown, o.interval_start, o.value, o.source, o.observed_at,
                    CASE WHEN o.metric_name <> 'account_follows_and_unfollows' AND o.breakdown ? 'follow_type'
                         THEN (o.breakdown - 'follow_type') || jsonb_build_object('follower_type', o.breakdown->'follow_type') ELSE o.breakdown END AS nb
             FROM metric_observations o
             WHERE o.platform = 'instagram' AND o.publication_id IS NULL AND o.kind = 'interval' AND o.interval_end - o.interval_start = interval '1 day'
-              AND o.interval_start >= (date_trunc('day', now() AT TIME ZONE 'UTC') - interval '30 days') AT TIME ZONE 'UTC'
               AND o.quality <> 'rejected' AND NOT EXISTS (SELECT 1 FROM metric_observations c WHERE c.supersedes_id = o.id);
           CREATE TEMP VIEW dd_before AS SELECT DISTINCT ON (metric_name, breakdown, interval_start) metric_name, nb, interval_start, value, source
             FROM dd ORDER BY metric_name, breakdown, interval_start, observed_at DESC;
