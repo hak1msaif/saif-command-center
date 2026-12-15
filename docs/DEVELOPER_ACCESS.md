@@ -22,5 +22,16 @@ Never commit them.
 - Scopes requested at runtime: `youtube.readonly`, `yt-analytics.readonly`.
 - Secrets: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`.
 
+## Instagram (Meta)
+- Meta app "Saif Command Center", App ID `1195701406363625`, use case "Manage messaging & content on Instagram",
+  **API setup with Unified login** (Instagram-login-only setup is no longer offered to new apps).
+- App owned by business portfolio "hak1msaif" (unverified). The @hak1msaif Instagram account sits in portfolio "hqkjm_" and was shared to the app.
+- Instagram account: @hak1msaif, IG user id `17841404198468552`, added as Instagram Tester (accepted).
+- Login configuration "Instagram API (Unified Login)" id `1142562178678437`; redirect `https://app.closingsaif.com/api/auth/instagram/callback`
+  (owner owns closingsaif.com; Meta requires https).
+- App is Unpublished (development mode) — fine for the owner's own account.
+- Insights permission (`instagram_manage_insights`) may need to be added to the use case if insights calls return permission errors.
+- Secrets: `INSTAGRAM_ACCESS_TOKEN` (lifetime unverified — check via debug_token, refresh if 60-day), `META_APP_SECRET`.
+
 When the app gets a hosted domain, add the hosted callback URLs next to the localhost ones in both consoles
 (TikTok: switch to/add the Web platform with an https URI).
