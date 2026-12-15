@@ -22,7 +22,8 @@ export const NAV: NavGroup[] = [
     { href: "/creative", label: "Creative Intelligence", icon: "sparkles", soon: true },
   ] },
   { label: "Operations", items: [
-    { href: "/production", label: "Production", icon: "clapper", soon: true },
+    { href: "/recording", label: "Recording Studio", icon: "video" },
+    { href: "/production", label: "Production", icon: "clapper" },
     { href: "/studio", label: "SAIF Studio", icon: "wand", soon: true },
     { href: "/publishing", label: "Publishing", icon: "send", soon: true },
   ] },
