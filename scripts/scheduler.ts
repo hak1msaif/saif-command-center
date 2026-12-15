@@ -7,6 +7,7 @@
  *              daily catalog: every post (thumbnail URL refresh + like/comment counts), ~1 call per 50 posts
  *   tiktok     every 6 h (once signed in)
  *   youtube    every 6 h (once signed in); daily Analytics for newest 10 over 28 days
+ *   studio     outbox every 2 min, polling fallback every 15 min; only when STUDIO_BASE_URL + STUDIO_OUTBOUND_SECRET are set
  */
 import pg from "pg";
 import { describe } from "../src/connectors/http.ts";
@@ -20,6 +21,8 @@ import { syncYouTube } from "../src/connectors/youtubeSync.ts";
 import { loadKey } from "../src/security/crypto.ts";
 import { detectDataQuality } from "../src/quality/detect.ts";
 import { cacheThumbnails } from "../src/media/thumbnails.ts";
+import { studioFromEnv } from "../src/studio/client.ts";
+import { drainOutbox, reconcileJobs } from "../src/studio/outbox.ts";
 
 const env = process.env;
 if (!env.DATABASE_URL) throw new Error("DATABASE_URL is required");
@@ -102,6 +105,10 @@ const JOBS: Job[] = [
   { name: "thumbnails", everyMin: 60, lockId: 7501, run: (db, now) => cacheThumbnails(db, { now, limit: 1000 }) },
   // Data-quality checks (counter decreases, stale/never-synced integrations, missing thumbnails). Writes issues only.
   { name: "quality", everyMin: 60, lockId: 7401, run: (db, now) => detectDataQuality(db, now) },
+  // SAIF Studio: resend calls that didn't go through (bounded batch, 15 s timeout each), and poll open jobs in case a webhook
+  // was missed. Skipped until Studio is configured.
+  { name: "studio:outbox", everyMin: 2, lockId: 7601, run: (db) => { const c = studioFromEnv(); return c ? drainOutbox(db, c, { limit: 20 }) : null; } },
+  { name: "studio:reconcile", everyMin: 15, lockId: 7602, run: (db) => { const c = studioFromEnv(); return c ? reconcileJobs(db, c, { limit: 10 }) : null; } },
 ];
 
 /** Whether a job is due. Runs are persisted in system_logs so restarts don't re-run everything; a job that was

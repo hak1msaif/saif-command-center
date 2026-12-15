@@ -12,6 +12,9 @@ import { Badge, Card, CardHeader, Notice, PageHeader, buttonCls, cx } from "../.
 import { Field, PriorityBadge, StateBadge, areaCls, inputCls, isOverdue } from "../../../../components/production";
 import { addComment, addTake, decideScript, endRecording, linkTakeFootage, moveContent, resolveComment, setPreferredTake, startRecording, updateBrief } from "../actions";
 import { driveViewUrl } from "../../../../lib/drive";
+import { studioConfigured, studioForContent, type StudioJobView, type StudioRenderView } from "../../../../lib/data/studio";
+import { approveStudioRender, cancelStudio, requestStudioChanges, revokeStudioApproval, sendToStudio } from "../actions";
+import { TEMPLATES } from "../../../../../src/studio/jobs";
 
 type Params = Promise<{ code: string }>;
 type SP = Promise<Record<string, string | undefined>>;
@@ -27,6 +30,7 @@ export default async function ContentRecordPage({ params, searchParams }: { para
   const sp = await searchParams;
   const [data, user, pillarList] = await Promise.all([contentByCode(code), currentUser(), pillars()]);
   if (!data) notFound();
+  const studio = await studioForContent(data.mc.id);
   const { mc, scripts, transitions, comments, sessions, takes, publications, approvals } = data;
   const canEdit = !!user && (user.role === "owner" || user.role === "admin");
   const isOwner = user?.role === "owner";
@@ -61,6 +65,7 @@ export default async function ContentRecordPage({ params, searchParams }: { para
     : sp.created ? <Notice tone="good">Created {code}. Fill in the brief, then request a script.</Notice>
     : sp.recording === "started" ? <Notice tone="good">Recording session started on script version {current?.version ?? "none"}.</Notice>
     : sp.recording === "ended" ? <Notice tone="info">Recording session ended. Link each take&apos;s file from Google Drive, then move the item to Raw footage uploaded.</Notice>
+    : sp.studio ? <Notice tone={sp.delivery === "refused" ? "bad" : sp.delivery === "sent" ? "good" : "warn"}>{STUDIO_DONE[sp.studio] ?? "Saved."} {sp.delivery === "sent" ? "SAIF Studio received it." : sp.delivery === "refused" ? "SAIF Studio refused it; see the reason below." : "It will be sent to SAIF Studio as soon as it can be reached."}</Notice>
     : sp.footage === "linked" ? <Notice tone="good">Footage linked from Google Drive.</Notice>
     : null;
 
@@ -254,6 +259,8 @@ export default async function ContentRecordPage({ params, searchParams }: { para
             )}
           </Card>
 
+          <StudioCard code={code} state={state} jobs={studio.jobs} renders={studio.renders} canEdit={canEdit} isOwner={user?.role === "owner"} configured={studioConfigured()} />
+
           <Card>
             <CardHeader title={<span id="brief">Creative brief</span>} subtitle="What this piece is for. Edits are recorded in the audit log." />
             <form action={updateBrief} className="grid gap-3 md:grid-cols-3">
@@ -360,5 +367,114 @@ function TakeFile({ t, code, canEdit }: { t: TakeRow; code: string; canEdit: boo
       </span>
       {canEdit && <details><summary className="cursor-pointer text-faint hover:text-muted">Change link</summary><div className="mt-1">{form("Replace")}</div></details>}
     </div>
+  );
+}
+
+const STUDIO_DONE: Record<string, string> = {
+  job: "Editing job saved.", approved: "Approval of this exact render saved.", revoked: "Approval withdrawn.",
+  changes: "Change notes saved.", cancel: "Cancel request saved.",
+};
+const JOB_STATUS: Record<string, [string, "good" | "bad" | "warn" | "info" | "neutral"]> = {
+  queued_to_send: ["Waiting to send", "warn"], sent: ["Sent", "info"], accepted: ["Accepted", "info"], media_validated: ["Footage checked", "info"],
+  transcribed: ["Transcribed", "info"], editing: ["Editing", "info"], rendering: ["Rendering", "info"], review_required: ["Ready for review", "warn"],
+  changes_requested: ["Changes requested", "warn"], approved: ["Approved", "good"], rejected: ["Rejected", "bad"], blocked: ["Blocked", "bad"],
+  failed: ["Failed", "bad"], cancelled: ["Cancelled", "neutral"],
+};
+const SEND_STATES = new Set<ContentState>(["raw_footage_uploaded", "editing_queued", "edit_revisions_requested"]);
+const CLOSED = new Set(["approved", "rejected", "failed", "cancelled"]);
+
+/** Editing with SAIF Studio: send a job, follow its progress, and decide on each exact render. */
+function StudioCard({ code, state, jobs, renders, canEdit, isOwner, configured }: {
+  code: string; state: ContentState | null; jobs: StudioJobView[]; renders: StudioRenderView[]; canEdit: boolean; isOwner: boolean; configured: boolean;
+}) {
+  const open = jobs.find((j) => !CLOSED.has(j.status));
+  const canSend = canEdit && !!state && SEND_STATES.has(state) && !open;
+  return (
+    <Card>
+      <CardHeader title={<span id="editing">Editing (SAIF Studio)</span>} subtitle={jobs.length ? `${jobs.length} job${jobs.length === 1 ? "" : "s"} · ${renders.length} render${renders.length === 1 ? "" : "s"}` : "Studio edits the footage; you approve the exact file here"} />
+      {!configured && <Notice tone="info">SAIF Studio isn&apos;t connected yet. Sending jobs turns on once Studio is running and its address and secrets are set on the server. Nothing is sent or simulated until then.</Notice>}
+      {canSend && (
+        <form action={sendToStudio} className="mt-3 grid gap-2 md:grid-cols-[12rem_1fr_auto] md:items-end">
+          <input type="hidden" name="code" value={code} />
+          <Field label="Template"><select name="template" className={inputCls} disabled={!configured}>{TEMPLATES.map((t) => <option key={t} value={t}>{t.replace(/_/g, " ")}</option>)}</select></Field>
+          <Field label="Notes for the editor (optional)"><input name="notes" maxLength={2000} className={inputCls} disabled={!configured} /></Field>
+          <button className={buttonCls("primary")} disabled={!configured}>Send to SAIF Studio</button>
+          <p className="text-2xs text-faint md:col-span-3">Sends the approved script and every take linked from Google Drive. Studio returns versions for review; nothing is published.</p>
+        </form>
+      )}
+      {jobs.length > 0 && (
+        <ul className="mt-3 space-y-2 text-xs">
+          {jobs.map((j) => {
+            const [label, tone] = JOB_STATUS[j.status] ?? [j.status, "neutral"];
+            return (
+              <li key={j.jobId} className="rounded-lg bg-white/[0.03] px-3 py-2 ring-1 ring-white/5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-ink">{j.jobId}</span><Badge tone={tone}>{label}</Badge>
+                  {j.atRisk && <Badge tone="warn">Deadline at risk</Badge>}
+                  <span className="text-faint">{j.template.replace(/_/g, " ")} · sent by {j.who ?? "?"} · updated {fmtDate(j.updatedAt, true)}{j.latestVersion ? ` · v${j.latestVersion}` : ""}{j.eta && !CLOSED.has(j.status) ? ` · Studio estimates ${fmtDate(j.eta, true)}` : ""}</span>
+                  {canEdit && !CLOSED.has(j.status) && configured && (
+                    <form action={cancelStudio} className="ml-auto"><input type="hidden" name="code" value={code} /><input type="hidden" name="job" value={j.jobId} /><button className="text-faint hover:text-bad">Cancel job</button></form>
+                  )}
+                </div>
+                {(j.blockedReason || j.message) && <p className="mt-1 text-muted">{j.blockedReason ? `${j.blockedReason.replace(/_/g, " ")}: ` : ""}{j.message}</p>}
+                {j.outbox.map((o, i) => (
+                  <p key={i} className={cx("mt-1", o.status === "rejected" ? "text-bad" : "text-warn")}>
+                    {o.kind === "job" ? "The job" : `The ${o.kind}`} {o.status === "rejected" ? `was refused by Studio (${o.lastHttp})` : o.status === "gave_up" ? "could not be delivered; retries stopped" : `is waiting to be sent (${o.attempts} attempt${o.attempts === 1 ? "" : "s"}${o.lastError ? `, last: ${o.lastError}` : ""})`}
+                  </p>
+                ))}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {renders.length > 0 && (
+        <div className="mt-3 overflow-x-auto"><table className="data-table w-full min-w-[560px] text-xs">
+          <thead><tr><th>Version</th><th>Render</th><th>Fingerprint</th><th>Length</th><th>Decision</th></tr></thead>
+          <tbody>{renders.map((r) => <RenderRow key={r.renderId} r={r} code={code} canEdit={canEdit} isOwner={isOwner} />)}</tbody>
+        </table></div>
+      )}
+    </Card>
+  );
+}
+
+function RenderRow({ r, code, canEdit, isOwner }: { r: StudioRenderView; code: string; canEdit: boolean; isOwner: boolean }) {
+  const d = r.decision;
+  const live = d && d.decision === "approved" && !d.revoked;
+  return (
+    <tr>
+      <td className="font-medium text-ink">v{r.version}{r.kind === "trial_variant" ? " (trial)" : ""}</td>
+      <td className="whitespace-nowrap font-mono">{r.renderId}</td>
+      <td className="font-mono text-faint" title={r.sha256}>{r.sha256.slice(0, 12)}…</td>
+      <td>{r.durationMs ? fmtDuration(Math.round(r.durationMs / 1000)) : "—"}</td>
+      <td className="min-w-64">
+        {live && (
+          <div className="space-y-1">
+            <span className="flex flex-wrap items-center gap-1.5"><Badge tone={d.confirmed ? "good" : d.studioRefused ? "bad" : "warn"}>{d.confirmed ? "Approved, confirmed by Studio" : d.studioRefused ? `Studio refused: ${d.studioRefused.replace(/_/g, " ")}` : "Approved, waiting for Studio to confirm"}</Badge><span className="text-faint">{d.who} · {fmtDate(d.at, true)}</span></span>
+            {isOwner && (
+              <details><summary className="cursor-pointer text-faint hover:text-muted">Withdraw approval</summary>
+                <form action={revokeStudioApproval} className="mt-1 flex gap-1"><input type="hidden" name="code" value={code} /><input type="hidden" name="approval" value={d.approvalId} />
+                  <input name="reason" maxLength={1000} placeholder="Why (optional)" aria-label="Reason for withdrawing" className={cx(inputCls, "h-7 text-xs")} /><button className={buttonCls("secondary")}>Withdraw</button></form>
+              </details>
+            )}
+          </div>
+        )}
+        {d && !live && <span className="text-muted">{d.revoked ? "Approval withdrawn" : d.decision === "changes_requested" ? "Changes requested" : d.decision} · {d.who} · {fmtDate(d.at, true)}</span>}
+        {!live && r.latestForJob && canEdit && (
+          <div className="mt-1 flex flex-col gap-1">
+            {isOwner && (
+              <form action={approveStudioRender} className="flex gap-1"><input type="hidden" name="code" value={code} /><input type="hidden" name="render" value={r.renderId} /><input type="hidden" name="sha" value={r.sha256} />
+                <input name="comment" maxLength={1000} placeholder="Comment (optional)" aria-label={`Approval comment for ${r.renderId}`} className={cx(inputCls, "h-7 text-xs")} />
+                <button className={buttonCls("primary")}><Check className="size-3.5" /> Approve this exact file</button></form>
+            )}
+            <details><summary className="cursor-pointer text-faint hover:text-muted">Request changes</summary>
+              <form action={requestStudioChanges} className="mt-1 flex flex-col gap-1"><input type="hidden" name="code" value={code} /><input type="hidden" name="render" value={r.renderId} />
+                <textarea name="notes" required rows={3} maxLength={4000} placeholder={"0:03 cut the pause\n0:12 punch in on the line"} aria-label={`Change notes for ${r.renderId}`} className={cx(inputCls, "text-xs")} />
+                <button className={buttonCls("secondary")}>Send notes</button></form>
+            </details>
+          </div>
+        )}
+        {!d && !r.latestForJob && <span className="text-faint">Superseded by a newer version</span>}
+      </td>
+    </tr>
   );
 }
