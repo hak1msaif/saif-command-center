@@ -65,7 +65,7 @@ export function ContentCardView({ c, compact }: { c: CardData; compact?: boolean
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted">
         {c.pillar && <span className="truncate">{c.pillar}</span>}
         {c.scriptVersion != null && <span className="inline-flex items-center gap-1"><FileText className="size-3" aria-hidden />v{c.scriptVersion}{c.scriptSeconds ? ` · ${fmtDuration(c.scriptSeconds)}` : ""}</span>}
-        {c.takes > 0 && <span className="inline-flex items-center gap-1"><Film className="size-3" aria-hidden />{c.uploadedTakes}/{c.takes} uploaded</span>}
+        {c.takes > 0 && <span className="inline-flex items-center gap-1"><Film className="size-3" aria-hidden />{c.uploadedTakes}/{c.takes} with footage</span>}
         {c.openComments > 0 && <span className="inline-flex items-center gap-1"><MessageSquare className="size-3" aria-hidden />{c.openComments}</span>}
         {c.deadlineAt && <span className={cx("inline-flex items-center gap-1", overdue && "font-medium text-warn")}><Clock className="size-3" aria-hidden />{overdue ? "Overdue " : "Due "}{fmtShortDate(c.deadlineAt)}</span>}
       </div>

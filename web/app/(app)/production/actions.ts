@@ -5,6 +5,7 @@ import type { PoolClient } from "pg";
 import { db } from "../../../lib/db";
 import { requireUser } from "../../../lib/session";
 import { ASSIGNEES, STATES, type ContentState } from "../../../lib/production";
+import { driveUri, parseDriveFileLink } from "../../../lib/drive";
 
 const str = (f: FormData, k: string, max = 4000) => {
   const v = String(f.get(k) ?? "").trim().slice(0, max);
@@ -264,27 +265,91 @@ export async function startRecording(f: FormData): Promise<void> {
   redirect(`/production/${code}?recording=started#recording`);
 }
 
-/** Record a take's details (name, kind, notes). The file itself is attached once footage storage is connected. */
+/** Record a Drive file as a take's footage: a new raw_footage asset version (older rows are kept) and an audit entry. */
+async function attachDriveFile(c: PoolClient, userId: string, mcId: string, take: { id: string; name: string; asset_id: string | null }, fileId: string) {
+  const uri = driveUri(fileId);
+  if (take.asset_id) {
+    const cur = (await c.query("SELECT storage_uri FROM creative_assets WHERE id = $1", [take.asset_id])).rows[0];
+    if (cur?.storage_uri === uri) return;
+  }
+  const asset = (await c.query(
+    `INSERT INTO creative_assets (master_content_id, kind, version, storage_uri, uploaded_by, notes)
+     VALUES ($1, 'raw_footage', (SELECT coalesce(max(version), 0) + 1 FROM creative_assets WHERE master_content_id = $1 AND kind = 'raw_footage'), $2, $3, $4)
+     RETURNING id, version`,
+    [mcId, uri, userId, `Take "${take.name}", linked from Google Drive (not checked yet)`],
+  )).rows[0];
+  await c.query("UPDATE takes SET asset_id = $2 WHERE id = $1", [take.id, asset.id]);
+  await audit(c, userId, take.asset_id ? "take_footage_relinked" : "take_footage_linked", mcId,
+    { take: take.name, asset_id: asset.id, version: asset.version, storage_uri: uri, previous_asset_id: take.asset_id ?? null });
+}
+
+/** Record a take's details (name, kind, notes), optionally with its Google Drive file link. */
 export async function addTake(f: FormData): Promise<void> {
   const user = await requireUser("admin");
   const code = String(f.get("code") ?? "");
   const name = str(f, "name", 80);
   const kind = String(f.get("kind") ?? "main");
   if (!name || !["main", "broll", "supplemental"].includes(kind)) redirect(`/production/${code}?error=${encodeURIComponent("Give the take a name")}#recording`);
+  const link = str(f, "link", 2000);
+  const parsed = link ? parseDriveFileLink(link) : null;
+  if (parsed && !parsed.ok) redirect(`/production/${code}?error=${encodeURIComponent(parsed.reason)}#recording`);
   try {
     await tx(async (c) => {
       const mc = await contentId(c, code);
       const session = (await c.query("SELECT id FROM recording_sessions WHERE master_content_id = $1 ORDER BY ended_at IS NULL DESC, started_at DESC LIMIT 1", [mc.id])).rows[0];
-      await c.query("INSERT INTO takes (master_content_id, recording_session_id, name, kind, notes, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
-        [mc.id, session?.id ?? null, name, kind, str(f, "notes", 1000), user.id]);
+      const take = (await c.query(
+        "INSERT INTO takes (master_content_id, recording_session_id, name, kind, notes, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, asset_id",
+        [mc.id, session?.id ?? null, name, kind, str(f, "notes", 1000), user.id])).rows[0];
+      if (parsed?.ok) {
+        if (mc.state && STATES.indexOf(mc.state) > STATES.indexOf("raw_footage_uploaded")) {
+          throw Object.assign(new Error("Editing has started, so footage links can't change any more"), { code: "P0001" });
+        }
+        await attachDriveFile(c, user.id, mc.id, take, parsed.fileId);
+      }
     });
   } catch (e) {
     if (isRedirect(e)) throw e;
     if ((e as { code?: string }).code === "23505") redirect(`/production/${code}?error=${encodeURIComponent(`A take named "${name}" already exists`)}#recording`);
+    const m = dbMessage(e);
+    if (m) redirect(`/production/${code}?error=${encodeURIComponent(m)}#recording`);
     throw e;
   }
+  revalidatePath("/recording");
   revalidatePath(`/production/${code}`);
   redirect(`/production/${code}#recording`);
+}
+
+/**
+ * Point a take at its footage file in the shared Google Drive folder. Nothing is uploaded: a new raw_footage asset row records the
+ * Drive file id (gdrive://...), with no sha256 until the file is checked. Re-linking adds a new asset version and keeps the old row.
+ * Links can change only until editing starts, so the footage an editor works from doesn't move under them.
+ */
+export async function linkTakeFootage(f: FormData): Promise<void> {
+  const user = await requireUser("admin");
+  const code = String(f.get("code") ?? "");
+  const takeId = String(f.get("id") ?? "");
+  const back = `/production/${code}`;
+  const parsed = parseDriveFileLink(String(f.get("link") ?? ""));
+  if (!parsed.ok) redirect(`${back}?error=${encodeURIComponent(parsed.reason)}#recording`);
+  try {
+    await tx(async (c) => {
+      const mc = await contentId(c, code);
+      if (mc.state && STATES.indexOf(mc.state) > STATES.indexOf("raw_footage_uploaded")) {
+        throw Object.assign(new Error("Editing has started, so footage links can't change any more"), { code: "P0001" });
+      }
+      const take = (await c.query("SELECT id, name, asset_id FROM takes WHERE id = $1 AND master_content_id = $2 FOR UPDATE", [takeId, mc.id])).rows[0];
+      if (!take) throw Object.assign(new Error("Take not found"), { code: "P0001" });
+      await attachDriveFile(c, user.id, mc.id, take, parsed.fileId);
+    });
+  } catch (e) {
+    if (isRedirect(e)) throw e;
+    const m = dbMessage(e);
+    if (m) redirect(`${back}?error=${encodeURIComponent(m)}#recording`);
+    throw e;
+  }
+  revalidatePath("/recording");
+  revalidatePath(back);
+  redirect(`${back}?footage=linked#recording`);
 }
 
 export async function setPreferredTake(f: FormData): Promise<void> {
