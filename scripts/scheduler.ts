@@ -24,7 +24,7 @@ if (!env.DATABASE_URL) throw new Error("DATABASE_URL is required");
 const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 3 });
 const SITE = env.PUBLIC_BASE_URL || "https://app.closingsaif.com";
 
-interface Job { name: string; everyMin: number; lockId: number; run: (db: pg.PoolClient, now: Date) => Promise<unknown> | null }
+interface Job { name: string; everyMin: number; lockId: number; provider?: string; run: (db: pg.PoolClient, now: Date) => Promise<unknown> | null }
 
 async function log(level: "info" | "warn" | "error", message: string, context: unknown) {
   console.log(JSON.stringify({ at: new Date().toISOString(), level, message, context }));
@@ -56,7 +56,7 @@ const JOBS: Job[] = [
   // Full catalog: refreshes thumbnail URLs (Instagram CDN links expire), permalinks and like/comment counts for every post.
   { name: "instagram:catalog", everyMin: 24 * 60, lockId: 7103, run: instagram(5000, 0, true) },
   {
-    name: "tiktok", everyMin: 6 * 60, lockId: 7201,
+    name: "tiktok", everyMin: 6 * 60, lockId: 7201, provider: "tiktok_display",
     run: async (db, now) => {
       const ids = await connected(db, "tiktok_display");
       const cfg = { clientKey: env.TIKTOK_CLIENT_KEY ?? "", clientSecret: env.TIKTOK_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/tiktok/callback/` };
@@ -69,7 +69,7 @@ const JOBS: Job[] = [
     },
   },
   {
-    name: "youtube", everyMin: 6 * 60, lockId: 7301,
+    name: "youtube", everyMin: 6 * 60, lockId: 7301, provider: "youtube_data",
     run: async (db, now) => {
       const ids = await connected(db, "youtube_data");
       const cfg = { clientId: env.GOOGLE_OAUTH_CLIENT_ID ?? "", clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/google/callback` };
@@ -93,7 +93,17 @@ async function isDue(job: Job): Promise<boolean> {
   const last = r.rows[0];
   if (!last) return true;
   const ageMs = Date.now() - new Date(last.created_at).getTime();
-  return ageMs >= (last.message === "job skipped" ? 5 * 60_000 : job.everyMin * 60_000 - 30_000);
+  const recentFailure = last.message === "job failed" && ageMs < 15 * 60_000;
+  if (job.provider && !recentFailure) {
+    // A freshly signed-in account (tokens stored, never synced) is synced right away.
+    const fresh = await pool.query(
+      "SELECT 1 FROM platform_integrations WHERE provider=$1 AND access_token_enc IS NOT NULL AND last_sync_at IS NULL AND status='active' LIMIT 1", [job.provider],
+    );
+    if (fresh.rowCount) return true;
+  }
+  if (last.message === "job skipped") return ageMs >= 5 * 60_000;
+  if (last.message === "job failed") return ageMs >= Math.min(15 * 60_000, job.everyMin * 60_000);
+  return ageMs >= job.everyMin * 60_000 - 30_000;
 }
 
 async function tick() {
@@ -112,6 +122,14 @@ async function tick() {
         else await log("info", "job done", { job: job.name, ms: Date.now() - started, result });
       } catch (e) {
         await log("error", "job failed", { job: job.name, ms: Date.now() - started, error: describe(e) });
+        if (job.provider) {
+          // Surface the failure on the integration so the dashboard never shows a failing connection as healthy.
+          await db.query(
+            `UPDATE platform_integrations SET status = CASE WHEN status='active' THEN 'degraded'::integration_status ELSE status END,
+               last_error=$2, consecutive_failures=consecutive_failures+1 WHERE provider=$1 AND access_token_enc IS NOT NULL`,
+            [job.provider, describe(e).slice(0, 500)],
+          ).catch(() => {});
+        }
       } finally {
         await db.query("SELECT pg_advisory_unlock($1)", [job.lockId]);
       }

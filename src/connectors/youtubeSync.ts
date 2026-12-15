@@ -153,7 +153,7 @@ export async function syncYouTube(db: pg.ClientBase, client: YouTubeClient, o: Y
     }
 
     await db.query(
-      `UPDATE platform_integrations SET last_sync_at=$2, consecutive_failures=0, last_error=$3
+      `UPDATE platform_integrations SET status='active', last_sync_at=$2, consecutive_failures=0, last_error=$3
        WHERE social_account_id=$1 AND provider IN ('youtube_data','youtube_analytics')`,
       [accountId, now, analyticsFailures.length ? analyticsFailures.slice(0, 5).join(" | ") : null],
     );

@@ -105,7 +105,7 @@ export async function syncTikTok(db: pg.ClientBase, client: TikTokClient, o: Tik
 
   await recordQuotaUse(db, "tiktok_display", "minute", now, client.calls, 600);
   await db.query(
-    "UPDATE platform_integrations SET last_sync_at=$2, consecutive_failures=0, last_error=NULL WHERE social_account_id=$1 AND provider='tiktok_display'",
+    "UPDATE platform_integrations SET status='active', last_sync_at=$2, consecutive_failures=0, last_error=NULL WHERE social_account_id=$1 AND provider='tiktok_display'",
     [accountId, now],
   );
   await db.query(
