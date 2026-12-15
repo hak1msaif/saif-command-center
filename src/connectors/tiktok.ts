@@ -111,6 +111,11 @@ export function refreshTikTokToken(cfg: TikTokAuthConfig, refreshToken: string, 
   return tokenRequest(cfg, { grant_type: "refresh_token", refresh_token: refreshToken }, now);
 }
 
+/** Pause between list pages; sandbox apps hit 429 well below the documented 600/min. */
+export const PAGE_DELAY_MS = 1_500;
+/** Longer backoff than the default: a 429 window can last most of a minute. */
+export const TIKTOK_RETRY: RetryPolicy = { maxAttempts: 5, baseDelayMs: 2_000, maxDelayMs: 60_000 };
+
 export class TikTokClient {
   calls = 0;
   private readonly fetchImpl: FetchLike;
@@ -119,7 +124,7 @@ export class TikTokClient {
 
   constructor(private accessToken: string, o: { fetchImpl?: FetchLike; retry?: RetryPolicy; sleeper?: (ms: number) => Promise<void> } = {}) {
     this.fetchImpl = o.fetchImpl ?? fetch;
-    this.retry = o.retry ?? DEFAULT_RETRY;
+    this.retry = o.retry ?? TIKTOK_RETRY;
     this.sleeper = o.sleeper ?? sleep;
   }
 
@@ -141,16 +146,34 @@ export class TikTokClient {
   }
 
   /** Newest-first video list; stops at `limit` or when `has_more` is false. */
-  async listVideos(limit: number): Promise<TikTokVideo[]> {
+  async listVideos(limit: number, o: { pageDelayMs?: number } = {}): Promise<TikTokVideo[]> {
+    const r = await this.listVideosPaged(limit, o);
+    if (r.error) throw r.error;
+    return r.videos;
+  }
+
+  /**
+   * Like listVideos, but paces pages and, when a later page is rate limited after retries,
+   * keeps the pages already fetched and returns the error alongside them (a partial result).
+   */
+  async listVideosPaged(limit: number, o: { pageDelayMs?: number } = {}): Promise<{ videos: TikTokVideo[]; error?: ApiError }> {
+    const pageDelayMs = o.pageDelayMs ?? PAGE_DELAY_MS;
     const out: TikTokVideo[] = [];
     let cursor: number | undefined;
-    for (;;) {
-      const d = await this.call<{ videos: TikTokVideo[]; cursor: number; has_more: boolean }>("POST", "/v2/video/list/", VIDEO_FIELDS, {
-        max_count: Math.min(20, limit - out.length),
-        ...(cursor !== undefined ? { cursor } : {}),
-      });
+    for (let page = 0; ; page++) {
+      if (page > 0 && pageDelayMs > 0) await this.sleeper(pageDelayMs);
+      let d: { videos: TikTokVideo[]; cursor: number; has_more: boolean };
+      try {
+        d = await this.call("POST", "/v2/video/list/", VIDEO_FIELDS, {
+          max_count: Math.min(20, limit - out.length),
+          ...(cursor !== undefined ? { cursor } : {}),
+        });
+      } catch (e) {
+        if (page > 0 && e instanceof ApiError && e.kind === "rate_limit") return { videos: out.slice(0, limit), error: e };
+        throw e;
+      }
       out.push(...d.videos);
-      if (!d.has_more || out.length >= limit || d.videos.length === 0) return out.slice(0, limit);
+      if (!d.has_more || out.length >= limit || d.videos.length === 0) return { videos: out.slice(0, limit) };
       cursor = d.cursor;
     }
   }
@@ -159,6 +182,7 @@ export class TikTokClient {
   async queryVideos(ids: string[]): Promise<TikTokVideo[]> {
     const out: TikTokVideo[] = [];
     for (let i = 0; i < ids.length; i += MAX_QUERY_IDS) {
+      if (i > 0 && PAGE_DELAY_MS > 0) await this.sleeper(PAGE_DELAY_MS);
       const batch = ids.slice(i, i + MAX_QUERY_IDS);
       const d = await this.call<{ videos: TikTokVideo[] }>("POST", "/v2/video/query/", VIDEO_FIELDS, { filters: { video_ids: batch } });
       out.push(...d.videos);

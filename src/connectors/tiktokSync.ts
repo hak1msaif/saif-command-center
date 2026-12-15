@@ -6,6 +6,7 @@ import type pg from "pg";
 import { getMetric } from "../platforms/registry.ts";
 import { bucketOf, observationDedupeKey } from "../metrics/dedupe.ts";
 import { recordQuotaUse } from "./quota.ts";
+import { describe } from "./http.ts";
 import type { TikTokClient, TikTokVideo } from "./tiktok.ts";
 
 export interface TikTokSyncOptions {
@@ -68,7 +69,9 @@ export async function syncTikTok(db: pg.ClientBase, client: TikTokClient, o: Tik
     if (typeof v === "number") await insertObs(null, `account_${g}`, v, "ok");
   }
 
-  const videos = await client.listVideos(o.videoLimit);
+  const listed = await client.listVideosPaged(o.videoLimit);
+  const videos = listed.videos;
+  const partialError = listed.error ? `video list stopped after ${videos.length} videos: ${describe(listed.error)}` : null;
   let inserted = 0;
   let updated = 0;
   for (const v of videos) {
@@ -105,12 +108,12 @@ export async function syncTikTok(db: pg.ClientBase, client: TikTokClient, o: Tik
 
   await recordQuotaUse(db, "tiktok_display", "minute", now, client.calls, 600);
   await db.query(
-    "UPDATE platform_integrations SET status='active', last_sync_at=$2, consecutive_failures=0, last_error=NULL WHERE social_account_id=$1 AND provider='tiktok_display'",
-    [accountId, now],
+    "UPDATE platform_integrations SET status='active', last_sync_at=$2, consecutive_failures=0, last_error=$3 WHERE social_account_id=$1 AND provider='tiktok_display'",
+    [accountId, now, partialError],
   );
   await db.query(
     "INSERT INTO audit_log (actor_service, action, subject_type, subject_id, detail) VALUES ('connector:tiktok','sync','social_account',$1,$2)",
-    [accountId, JSON.stringify({ videos: videos.length, inserted, updated, observations: obs, calls: client.calls })],
+    [accountId, JSON.stringify({ videos: videos.length, partial: partialError, inserted, updated, observations: obs, calls: client.calls })],
   );
-  return { accountId, username, videos: { seen: videos.length, inserted, updated }, observations: obs, calls: client.calls };
+  return { accountId, username, videos: { seen: videos.length, inserted, updated }, observations: obs, calls: client.calls, ...(partialError ? { error: partialError } : {}) };
 }

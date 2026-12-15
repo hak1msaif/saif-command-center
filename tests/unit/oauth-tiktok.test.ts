@@ -103,4 +103,17 @@ describe("TikTokClient", () => {
     expect((await c.user()).open_id).toBe("o");
     expect(f.calls).toHaveLength(2);
   });
+
+  it("keeps fetched pages when a later list page stays rate limited", async () => {
+    const waits: number[] = [];
+    const f = recordingFetch((_req, n) => n === 1
+      ? { body: { data: { videos: Array.from({ length: 20 }, (_, i) => ({ id: `v${i}`, create_time: 1 })), cursor: 99, has_more: true }, error: { code: "ok" } } }
+      : { status: 429, body: { error: { code: "rate_limit_exceeded", message: "slow" } } });
+    const c = new TikTokClient("tok", { fetchImpl: f.impl, retry: fastRetry, sleeper: async (ms) => { waits.push(ms); } });
+    const r = await c.listVideosPaged(100);
+    expect(r.videos).toHaveLength(20);
+    expect(r.error?.kind).toBe("rate_limit");
+    expect(waits[0]).toBe(1500);
+    await expect(c.listVideos(100)).rejects.toThrow(/slow/);
+  });
 });
