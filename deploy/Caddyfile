@@ -7,7 +7,7 @@
 		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
-	reverse_proxy app:3000
+	reverse_proxy saif-prod-app:3000
 }
 
 # Staging (deploy/compose.staging.yml, "Deploy staging" workflow). Hidden from search engines; 502 while staging is down.

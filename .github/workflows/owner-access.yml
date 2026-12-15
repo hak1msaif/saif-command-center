@@ -52,21 +52,21 @@ jobs:
             echo "Set the repository secret OWNER_PASSWORD (at least 12 characters) first"; exit 1
           fi
           run_on() {
-            local dir=$1 proj=$2
+            local dir=$1 proj=$2 svc=$3
             echo "== $proj"
             # The script (and, for a reset, the password) reaches the server on stdin only: never in a command line or log.
-            { printf 'set -euo pipefail\ncd %s\nP=%s\nEMAIL=%q\nACTION=%q\n' "$dir" "$proj" "$EMAIL" "$ACTION"
+            { printf 'set -euo pipefail\ncd %s\nP=%s\nSVC=%s\nEMAIL=%q\nACTION=%q\n' "$dir" "$proj" "$svc" "$EMAIL" "$ACTION"
               if [ "$ACTION" = reset_password ]; then printf 'OWNER_PASSWORD=%q\n' "$OWNER_PASSWORD"; fi
               cat <<'SH'
           SQL() { docker compose -p "$P" exec -T db psql -U saif -d saif -v ON_ERROR_STOP=1 -At -v email="$EMAIL"; }
           if [ "$ACTION" = reset_password ]; then
             NAME=$(echo "SELECT coalesce((SELECT display_name FROM app_users WHERE lower(email::text) = lower(:'email')), 'Owner')" | SQL)
-            printf '%s\n' "$OWNER_PASSWORD" | docker compose -p "$P" exec -T app sh -c 'IFS= read -r OWNER_PASSWORD; export OWNER_PASSWORD; npx tsx scripts/set-owner.ts "$0" "$1"' "$EMAIL" "$NAME"
+            printf '%s\n' "$OWNER_PASSWORD" | docker compose -p "$P" exec -T "$SVC" sh -c 'IFS= read -r OWNER_PASSWORD; export OWNER_PASSWORD; npx tsx scripts/set-owner.ts "$0" "$1"' "$EMAIL" "$NAME"
           fi
           echo "DELETE FROM login_attempts WHERE lower(email::text) = lower(:'email') AND NOT succeeded AND at > now() - interval '1 hour'" | SQL
           echo "Lockout cleared"
           SH
             } | ssh prod "bash -s"
           }
-          if [ "$TARGET" != staging ]; then run_on /opt/saif saif; fi
-          if [ "$TARGET" != production ]; then run_on /opt/saif/staging saif-staging; fi
+          if [ "$TARGET" != staging ]; then run_on /opt/saif saif app; fi
+          if [ "$TARGET" != production ]; then run_on /opt/saif/staging saif-staging staging_web; fi

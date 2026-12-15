@@ -28,7 +28,9 @@ services:
       db: { condition: service_healthy }
     restart: "no"
 
-  app:
+  # Not called "app": compose aliases every service by its name on each network it joins, and this one joins the shared
+  # "saif-edge" network where the production Caddy resolves "app". A second "app" there split live traffic (2026-12-15).
+  staging_web:
     image: saif-app:staging
     restart: unless-stopped
     mem_limit: 512m

@@ -61,7 +61,7 @@ jobs:
           test -s /opt/saif/staging/tmp/prod.dump
           cd /opt/saif/staging
           S="docker compose -p saif-staging"
-          $S stop app || true
+          $S stop staging_web || true
           $S up -d db
           for i in $(seq 1 30); do $S exec -T db pg_isready -U saif -d saif >/dev/null 2>&1 && break; sleep 2; done
           $S exec -T db psql -U saif -d postgres -c "DROP DATABASE IF EXISTS saif WITH (FORCE)" -c "CREATE DATABASE saif OWNER saif"
@@ -82,11 +82,11 @@ jobs:
       - name: Check health
         run: |
           for i in $(seq 1 30); do
-            if ssh prod "cd /opt/saif/staging && docker compose -p saif-staging exec -T app node -e \"fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""; then
+            if ssh prod "cd /opt/saif/staging && docker compose -p saif-staging exec -T staging_web node -e \"fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""; then
               echo "healthy"; exit 0; fi
             sleep 5
           done
-          ssh prod "cd /opt/saif/staging && docker compose -p saif-staging logs --tail 80 app migrate" || true
+          ssh prod "cd /opt/saif/staging && docker compose -p saif-staging logs --tail 80 staging_web migrate" || true
           exit 1
       - name: Summary
         if: always()
