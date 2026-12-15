@@ -17,6 +17,9 @@ const securityHeaders = [
       // platform thumbnails (Instagram/TikTok/YouTube CDNs)
       "img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net https://*.tiktokcdn.com https://*.tiktokcdn-us.com https://i.ytimg.com",
       "connect-src 'self'",
+      // click-to-load previews of the owner's own posts on the platforms' official embed players
+      "frame-src https://www.instagram.com https://www.tiktok.com https://www.youtube-nocookie.com",
+      "font-src 'self' data:",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",

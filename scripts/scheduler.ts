@@ -94,6 +94,15 @@ async function isDue(job: Job): Promise<boolean> {
   if (!last) return true;
   const ageMs = Date.now() - new Date(last.created_at).getTime();
   const recentFailure = last.message === "job failed" && ageMs < 15 * 60_000;
+  // "Sync now" from the dashboard (Integrations page) writes a request row; a request newer than the last run makes
+  // the job due, except during the 15-minute backoff after a failure.
+  if (!recentFailure) {
+    const req = await pool.query(
+      "SELECT 1 FROM system_logs WHERE service='web' AND message='sync requested' AND context->>'job'=$1 AND created_at > $2 LIMIT 1",
+      [job.name, last.created_at],
+    );
+    if (req.rowCount) return true;
+  }
   if (job.provider && !recentFailure) {
     // A freshly signed-in account (tokens stored, never synced) is synced right away.
     const fresh = await pool.query(

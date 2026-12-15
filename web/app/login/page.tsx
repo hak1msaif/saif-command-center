@@ -8,9 +8,11 @@ export default async function LoginPage() {
   if (await currentUser()) redirect("/");
   return (
     <main className="grid min-h-screen place-items-center px-4">
-      <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-8">
-        <p className="text-xs uppercase tracking-[0.2em] text-muted">SAIF Media</p>
-        <h1 className="mb-6 mt-1 text-xl font-semibold">Command Center</h1>
+      <div className="w-full max-w-sm rounded-2xl border border-line bg-card p-8 shadow-2xl">
+        <div className="mb-6 flex items-center gap-3">
+          <div className="flex size-10 items-center justify-center rounded-xl bg-accent text-base font-bold text-white">S</div>
+          <div><h1 className="text-base font-semibold">SAIF Media OS</h1><p className="text-xs text-muted">Command Center sign-in</p></div>
+        </div>
         <LoginForm />
       </div>
     </main>

@@ -1,37 +1,34 @@
-import Link from "next/link";
+import { Suspense } from "react";
+import { cookies } from "next/headers";
 import { signOut } from "../login/actions";
-import { hasRole } from "../../../src/auth/auth";
 import { requireUser } from "../../lib/session";
+import { db } from "../../lib/db";
+import { CTX_COOKIE } from "../../lib/context";
+import { AppShell } from "../../components/shell/AppShell";
 
 export const dynamic = "force-dynamic";
 
-const NAV = [
-  { href: "/", label: "Overview", min: "viewer" },
-  { href: "/content", label: "Content", min: "viewer" },
-  { href: "/integrations", label: "Integrations", min: "admin" },
-] as const;
+const RANK: Record<string, number> = { viewer: 0, analyst: 1, editor: 2, admin: 3, owner: 4 };
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser("viewer");
+  const jar = await cookies();
+  let saved: { range?: string; platform?: string; compare?: string; from?: string; to?: string } = {};
+  try { saved = JSON.parse(jar.get(CTX_COOKIE)?.value ?? "{}"); } catch { saved = {}; }
+  const [{ rows: [sync] }, { rows: [dq] }] = await Promise.all([
+    db().query("SELECT max(last_sync_at) AS t FROM platform_integrations"),
+    db().query("SELECT count(*)::int AS n FROM data_quality_issues WHERE resolved_at IS NULL"),
+  ]);
   return (
-    <div className="flex min-h-screen">
-      <aside className="hidden w-56 shrink-0 flex-col border-r border-line bg-charcoal p-4 md:flex">
-        <div className="mb-8 px-2">
-          <p className="text-[10px] uppercase tracking-[0.25em] text-muted">SAIF Media</p>
-          <p className="font-semibold">Command Center</p>
-        </div>
-        <nav className="flex-1 space-y-1">
-          {NAV.filter((n) => hasRole(user.role, n.min)).map((n) => (
-            <Link key={n.href} href={n.href} className="block rounded-md px-2 py-1.5 text-sm text-muted hover:bg-panel hover:text-ink">{n.label}</Link>
-          ))}
-        </nav>
-        <div className="border-t border-line pt-3 text-xs text-muted">
-          <p className="truncate px-2">{user.displayName}</p>
-          <p className="px-2 capitalize">{user.role}</p>
-          <form action={signOut}><button className="mt-2 px-2 text-muted hover:text-ink">Sign out</button></form>
-        </div>
-      </aside>
-      <main className="min-w-0 flex-1 p-6 md:p-8">{children}</main>
-    </div>
+    <Suspense>
+      <AppShell
+        user={{ displayName: user.displayName, role: user.role }} roleRank={RANK[user.role] ?? 0}
+        initialCollapsed={jar.get("saif_nav")?.value === "c"} lastSync={sync.t ? new Date(sync.t).toISOString() : null}
+        ctx={{ range: saved.range ?? "30d", platform: saved.platform ?? null, compare: saved.compare !== "0", from: saved.from, to: saved.to }}
+        signOut={signOut} dqOpen={dq.n}
+      >
+        {children}
+      </AppShell>
+    </Suspense>
   );
 }
