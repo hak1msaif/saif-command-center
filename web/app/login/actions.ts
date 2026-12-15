@@ -17,7 +17,7 @@ export async function signIn(_prev: LoginState, form: FormData): Promise<LoginSt
   (await cookies()).set(SESSION_COOKIE, r.token, {
     httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", expires: r.expiresAt,
   });
-  redirect("/");
+  redirect("/founder");
 }
 
 export async function signOut(): Promise<void> {

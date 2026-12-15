@@ -5,7 +5,7 @@ import { LoginForm } from "./form";
 export const dynamic = "force-dynamic";
 
 export default async function LoginPage() {
-  if (await currentUser()) redirect("/");
+  if (await currentUser()) redirect("/founder");
   return (
     <main className="grid min-h-screen place-items-center px-4">
       <div className="w-full max-w-sm rounded-2xl border border-line bg-card p-8 shadow-2xl">
