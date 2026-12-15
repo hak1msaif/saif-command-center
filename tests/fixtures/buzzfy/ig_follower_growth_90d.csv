@@ -1,0 +1,7 @@
+date,follows,unfollows,net,status
+2026-11-01,74,,,follows_only
+2026-11-02,0,,,follows_only
+2026-11-11,32779,,,follows_only
+2026-11-12,57,,,follows_only
+2026-11-13,80,121,-41,final
+2026-12-14,,,,pending

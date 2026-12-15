@@ -14,9 +14,11 @@ Updated 2026-12-15. "Completed" means implemented **and** covered by passing tes
 - [x] Adaptive polling scheduler and request budget planner — src/polling/schedule.ts, `npm run budget`
 - [x] Token encryption (AES-256-GCM) and secret redaction — src/security/crypto.ts
 - [x] Publish job hashing / idempotency / Trial Reel options — src/publishing/jobHash.ts
+- [x] Code pushed to github.com/hak1msaif/saif-command-center
+- [x] Buzzfy Instagram historical importer (600 posts, 100 with insights, 30-day account totals, 90-day follower growth; idempotent; suspect days flagged) — src/importers/buzzfy.ts, `npm run import:buzzfy`
 
 ## In progress
-- [ ] Push code to Hakim's GitHub repo (waiting on repo, see below)
+- [ ] Phase 2 data foundation (see Pending)
 
 ## Pending (next, Phase 2 — no credentials needed to start)
 - [ ] Next.js app shell with brand palette, owner login, RBAC middleware
@@ -24,7 +26,7 @@ Updated 2026-12-15. "Completed" means implemented **and** covered by passing tes
 - [ ] Instagram connector: OAuth, token refresh, media discovery + pagination, media/account insights
 - [ ] TikTok Display API connector: OAuth, user info, video list/query (20-id batching), cover URL refresh
 - [ ] YouTube connector: Data API (50-id batching, quota ledger) + Analytics API daily pulls
-- [ ] Import pipeline: CSV/native export, vidIQ (YouTube history), screenshot entry form for Trial Reels
+- [ ] Import pipeline: native export CSV, vidIQ (YouTube history), screenshot entry form for Trial Reels (Buzzfy done)
 - [ ] Cross-platform content matching (publish-job link, asset hash, caption similarity with confidence)
 - [ ] Data-quality detector (counter decreases, gaps, stale integrations)
 - Phase 3–7 per brief (dashboard, AI HQ, creative ops, distribution, production readiness)
@@ -35,7 +37,7 @@ Updated 2026-12-15. "Completed" means implemented **and** covered by passing tes
 - [ ] TikTok organic insights — needs TikTok Business Account + Accounts API approval; fields unverified until portal access
 - [ ] Live YouTube data — needs a Google Cloud project with YouTube Data + Analytics APIs enabled and OAuth client
 - [ ] AI HQ live runs — needs OpenAI, Anthropic and xAI API keys (website chats are not accessible via API)
-- [ ] Historical imports from Buzzfy / Muse / native exports — files not yet provided
+- [ ] Historical imports from Muse / native exports — files not yet provided (Buzzfy received and imported)
 
 ## Requires Hakim's approval
 - [ ] GitHub repository owner/name
