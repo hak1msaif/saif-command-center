@@ -186,27 +186,12 @@ export async function decideScript(f: FormData): Promise<void> {
   const decision = String(f.get("decision") ?? "");
   const scriptId = String(f.get("script") ?? "");
   const comment = str(f, "comment", 1000);
-  const back = String(f.get("back") ?? "") === "recording" ? "/recording" : `/production/${code}`;
+  const backKey = String(f.get("back") ?? "");
+  const back = backKey === "recording" ? "/recording" : backKey === "decisions" ? "/decisions" : `/production/${code}`;
   if (!["approved", "changes_requested"].includes(decision)) redirect(`${back}?error=invalid_decision`);
   if (decision === "changes_requested" && !comment) redirect(`${back}?error=${encodeURIComponent("Say what should change in the script")}#script`);
   try {
-    await tx(async (c) => {
-      const mc = await contentId(c, code);
-      if (mc.script !== scriptId) throw Object.assign(new Error("That is no longer the current script version; reload and review the latest one"), { code: "P0001" });
-      const sha = (await c.query("SELECT content_sha256 FROM scripts WHERE id = $1", [scriptId])).rows[0].content_sha256;
-      await c.query(
-        "INSERT INTO approvals (subject_type, subject_id, subject_hash, decision, approver_id, comment, master_content_id) VALUES ('script_version', $1, $2, $3, $4, $5, $6)",
-        [scriptId, sha, decision, user.id, comment, mc.id],
-      );
-      if (decision === "approved") {
-        if (mc.state && STATES.indexOf(mc.state) < STATES.indexOf("script_approved")) {
-          await c.query("INSERT INTO content_transitions (master_content_id, to_state, actor_user_id, reason) VALUES ($1, 'script_approved', $2, 'Script approved')", [mc.id, user.id]);
-        }
-      } else if (mc.state && mc.state !== "script_revisions_requested") {
-        await c.query("INSERT INTO content_transitions (master_content_id, to_state, actor_user_id, reason) VALUES ($1, 'script_revisions_requested', $2, $3)", [mc.id, user.id, comment]);
-      }
-      await audit(c, user.id, `script_${decision}`, mc.id, { script: scriptId, sha, comment });
-    });
+    await tx((c) => recordScriptDecision(c, user.id, code, scriptId, decision as "approved" | "changes_requested", comment));
   } catch (e) {
     if (isRedirect(e)) throw e;
     const m = dbMessage(e);
@@ -215,6 +200,8 @@ export async function decideScript(f: FormData): Promise<void> {
   }
   revalidatePath("/production");
   revalidatePath("/recording");
+  revalidatePath("/decisions");
+  revalidatePath("/founder");
   redirect(`${back}?decided=${decision}`);
 }
 
@@ -323,4 +310,57 @@ export async function endRecording(f: FormData): Promise<void> {
   revalidatePath("/recording");
   revalidatePath(`/production/${code}`);
   redirect(`/production/${code}?recording=ended#recording`);
+}
+
+/**
+ * One owner decision on a script version, inside a transaction. The version must still be the content's current script and,
+ * when expectSha is given, still have exactly the text the owner reviewed; otherwise nothing is recorded.
+ */
+async function recordScriptDecision(c: PoolClient, userId: string, code: string, scriptId: string, decision: "approved" | "changes_requested",
+  comment: string | null, expectSha?: string, via?: string) {
+  const mc = await contentId(c, code);
+  if (mc.script !== scriptId) throw Object.assign(new Error("That is no longer the current script version; reload and review the latest one"), { code: "P0001" });
+  const sha = (await c.query("SELECT content_sha256 FROM scripts WHERE id = $1", [scriptId])).rows[0].content_sha256 as string;
+  if (expectSha && expectSha !== sha) throw Object.assign(new Error("The script changed after you reviewed it"), { code: "P0001" });
+  await c.query(
+    "INSERT INTO approvals (subject_type, subject_id, subject_hash, decision, approver_id, comment, master_content_id) VALUES ('script_version', $1, $2, $3, $4, $5, $6)",
+    [scriptId, sha, decision, userId, comment, mc.id],
+  );
+  if (decision === "approved") {
+    if (mc.state && STATES.indexOf(mc.state) < STATES.indexOf("script_approved")) {
+      await c.query("INSERT INTO content_transitions (master_content_id, to_state, actor_user_id, reason) VALUES ($1, 'script_approved', $2, $3)",
+        [mc.id, userId, via ? `Script approved (${via})` : "Script approved"]);
+    }
+  } else if (mc.state && mc.state !== "script_revisions_requested") {
+    await c.query("INSERT INTO content_transitions (master_content_id, to_state, actor_user_id, reason) VALUES ($1, 'script_revisions_requested', $2, $3)", [mc.id, userId, comment]);
+  }
+  await audit(c, userId, `script_${decision}`, mc.id, { script: scriptId, sha, comment, ...(via ? { via } : {}) });
+}
+
+/**
+ * Batch approval from the Decision Center. Only the scripts the owner ticked are approved, each bound to the exact version and
+ * hash shown on the page. Each is its own transaction, so one stale item does not block the rest; skipped items are reported.
+ */
+export async function approveScripts(f: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const picks = f.getAll("pick").map(String).slice(0, 50);
+  if (!picks.length) redirect(`/decisions?error=${encodeURIComponent("Tick at least one script to approve")}`);
+  let ok = 0;
+  const skipped: string[] = [];
+  for (const p of picks) {
+    const [code, scriptId, sha] = p.split("|");
+    if (!code || !scriptId || !sha || !/^[0-9a-f]{64}$/.test(sha)) { skipped.push(code || "?"); continue; }
+    try {
+      await tx((c) => recordScriptDecision(c, user.id, code, scriptId, "approved", null, sha, "batch approval"));
+      ok++;
+    } catch (e) {
+      if (!dbMessage(e)) throw e;
+      skipped.push(code);
+    }
+  }
+  revalidatePath("/production");
+  revalidatePath("/recording");
+  revalidatePath("/decisions");
+  revalidatePath("/founder");
+  redirect(`/decisions?approved=${ok}${skipped.length ? `&skipped=${encodeURIComponent(skipped.join(","))}` : ""}`);
 }

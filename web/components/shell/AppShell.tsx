@@ -3,8 +3,8 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BarChart3, Calendar, ChevronsLeft, ChevronsRight, Clapperboard, Columns3, FileText, FlaskConical, Gauge, Layers, Library, LogOut, Menu, Plug,
-  Search, Send, Settings, ShieldCheck, Sparkles, Sunrise, TrendingUp, Users, Video, Wand2, X,
+  BarChart3, BookOpen, Calendar, ChevronDown, ChevronsLeft, ChevronsRight, Clapperboard, Columns3, DollarSign, FileText, FlaskConical, Gauge, Gavel, History, House,
+  Layers, Library, LogOut, Menu, Plug, ScrollText, Search, Send, Settings, ShieldCheck, Sparkles, Sunrise, TrendingUp, Users, Video, Wand2, X,
 } from "lucide-react";
 import { PlatformIcon } from "../platform";
 import { NAV } from "./nav";
@@ -12,7 +12,8 @@ import { NAV } from "./nav";
 const ICONS: Record<string, ReactNode> = {
   gauge: <Gauge />, sunrise: <Sunrise />, layers: <Layers />, users: <Users />, trending: <TrendingUp />, library: <Library />, flask: <FlaskConical />,
   calendar: <Calendar />, columns: <Columns3 />, sparkles: <Sparkles />, clapper: <Clapperboard />, wand: <Wand2 />, send: <Send />, file: <FileText />,
-  plug: <Plug />, video: <Video />, shield: <ShieldCheck />, settings: <Settings />, chart: <BarChart3 />,
+  plug: <Plug />, video: <Video />, shield: <ShieldCheck />, settings: <Settings />, chart: <BarChart3 />, home: <House />, gavel: <Gavel />,
+  scroll: <ScrollText />, book: <BookOpen />, dollar: <DollarSign />, history: <History />,
   instagram: <PlatformIcon platform="instagram" colored={false} />, tiktok: <PlatformIcon platform="tiktok" colored={false} />, youtube: <PlatformIcon platform="youtube" colored={false} />,
 };
 
@@ -62,14 +63,37 @@ export function AppShell({ children, user, roleRank, initialCollapsed, lastSync,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
 
+  // Department folding (progressive disclosure). Remembered per browser; the department holding the current page always shows.
+  const [folded, setFolded] = useState<Set<string>>(() => new Set(NAV.filter((g) => g.folded).map((g) => g.label)));
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("saif_nav_folded");
+      if (saved) setFolded(new Set(JSON.parse(saved) as string[]));
+    } catch { /* keep defaults */ }
+  }, []);
+  const toggleGroup = (label: string) => setFolded((prev) => {
+    const next = new Set(prev);
+    if (next.has(label)) next.delete(label); else next.add(label);
+    try { localStorage.setItem("saif_nav_folded", JSON.stringify([...next])); } catch { /* private mode */ }
+    return next;
+  });
+
   const nav = (isMobile: boolean) => (
-    <nav aria-label="Main" className="flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-2 py-2.5 scroll-area">
-      {NAV.map((g) => (
+    <nav aria-label="Main" className="flex-1 space-y-2 overflow-y-auto overflow-x-hidden px-2 py-2.5 scroll-area">
+      {NAV.map((g) => {
+        const wide = !collapsed || isMobile;
+        const holdsActive = g.items.some((i) => i.href === activeHref);
+        const open = !wide || holdsActive || !folded.has(g.label);
+        return (
         <div key={g.label}>
-          {(!collapsed || isMobile) ? (
-            <p className="px-2 pb-1 text-2xs font-semibold uppercase tracking-wider text-faint">{g.label}</p>
+          {wide ? (
+            <button type="button" onClick={() => toggleGroup(g.label)} aria-expanded={open} disabled={holdsActive}
+              className="flex w-full items-center justify-between rounded px-2 pb-1 text-2xs font-semibold uppercase tracking-wider text-faint hover:text-muted disabled:cursor-default disabled:hover:text-faint">
+              {g.label}
+              {!holdsActive && <ChevronDown aria-hidden className={`size-3 transition-transform ${open ? "" : "-rotate-90"}`} />}
+            </button>
           ) : <div className="mx-2 mb-1 border-t border-line" aria-hidden />}
-          <ul className="space-y-0.5">
+          {open && <ul className="space-y-0.5">
             {g.items.filter((i) => !i.min || roleRank >= RANK[i.min]).map((i) => {
               const isActive = i.href === activeHref;
               const iconEl = <span className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">{ICONS[i.icon]}</span>;
@@ -97,9 +121,10 @@ export function AppShell({ children, user, roleRank, initialCollapsed, lastSync,
                 </li>
               );
             })}
-          </ul>
+          </ul>}
         </div>
-      ))}
+        );
+      })}
     </nav>
   );
 
