@@ -1,0 +1,55 @@
+# Production stack on the single Hetzner server (lean hosting, approved design).
+# Lives at /opt/saif on the server. Secrets come from /opt/saif/.env (written by
+# bootstrap.sh and the deploy workflow) and never from this file.
+name: saif
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: saif
+      POSTGRES_DB: saif
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saif -d saif"]
+      interval: 10s
+      retries: 10
+    # No published port: only reachable from the app containers.
+
+  migrate:
+    image: saif-app:${IMAGE_TAG:-latest}
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://saif:${POSTGRES_PASSWORD}@db:5432/saif
+    command: ["npx", "tsx", "src/db/migrate.ts"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  app:
+    image: saif-app:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://saif:${POSTGRES_PASSWORD}@db:5432/saif
+      APP_VERSION: ${IMAGE_TAG:-latest}
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  pgdata: {}
+  caddy_data: {}
+  caddy_config: {}

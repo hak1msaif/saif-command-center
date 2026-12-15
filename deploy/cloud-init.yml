@@ -1,0 +1,30 @@
+#cloud-config
+# Paste into DigitalOcean's "Startup scripts" box when creating the Droplet (Ubuntu 24.04).
+# Installs Docker, a firewall, automatic security updates, a non-root "deploy" user,
+# and generates the database password and token-encryption key on the server itself,
+# so those values never pass through GitHub, chat or anyone's clipboard.
+package_update: true
+package_upgrade: true
+packages: [ca-certificates, curl, ufw, fail2ban, unattended-upgrades]
+users:
+  - default
+  - name: deploy
+    shell: /bin/bash
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - usermod -aG docker deploy
+  - mkdir -p /home/deploy/.ssh && cp /root/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys
+  - chown -R deploy:deploy /home/deploy/.ssh && chmod 700 /home/deploy/.ssh && chmod 600 /home/deploy/.ssh/authorized_keys
+  - mkdir -p /opt/saif && chown deploy:deploy /opt/saif
+  - |
+    if [ ! -f /opt/saif/.env.server ]; then
+      umask 077
+      printf 'POSTGRES_PASSWORD=%s\nTOKEN_ENCRYPTION_KEY=%s\nTOKEN_ENCRYPTION_KEY_ID=k1\n' \
+        "$(openssl rand -hex 24)" "$(openssl rand -base64 32)" > /opt/saif/.env.server
+      chown deploy:deploy /opt/saif/.env.server
+    fi
+  - sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
+  - sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config
+  - systemctl restart ssh
+  - ufw default deny incoming && ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443 && ufw --force enable
+  - systemctl enable --now fail2ban unattended-upgrades

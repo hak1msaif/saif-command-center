@@ -1,0 +1,82 @@
+name: Deploy
+
+# Runs on every push to main, or by hand from the Actions tab.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: { group: deploy-production, cancel-in-progress: false }
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:unit
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    # Skips quietly until the server exists and its address is saved.
+    if: ${{ vars.DEPLOY_HOST != '' }}
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+      TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Write app settings
+        # Secrets go to the server's .env (mode 600); the server's own generated values are appended.
+        env:
+          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+        run: |
+          umask 077
+          {
+            echo "IMAGE_TAG=$TAG"
+            echo "DISPLAY_TIMEZONE=America/New_York"
+            echo "META_APP_ID=1195701406363625"
+            echo "INSTAGRAM_REDIRECT_URI=https://app.closingsaif.com/api/auth/instagram/callback"
+            for k in META_APP_SECRET INSTAGRAM_ACCESS_TOKEN TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET \
+                     GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET OPENAI_API_KEY ANTHROPIC_API_KEY XAI_API_KEY; do
+              printf '%s=%s\n' "$k" "${!k}"
+            done
+          } > app.env
+      - name: Upload and build on the server
+        run: |
+          git archive --format=tar HEAD | ssh prod "mkdir -p /opt/saif/src && rm -rf /opt/saif/src/* && tar -x -C /opt/saif/src"
+          scp app.env prod:/opt/saif/.env.app && rm app.env
+          ssh prod "cd /opt/saif && cp src/deploy/compose.prod.yml compose.yml && cp src/deploy/Caddyfile Caddyfile \
+            && cat .env.app .env.server > .env && chmod 600 .env && rm .env.app \
+            && docker build -t saif-app:$TAG -t saif-app:latest src"
+      - name: Start
+        run: ssh prod "cd /opt/saif && docker compose up -d --remove-orphans && docker image prune -f"
+      - name: Check health
+        run: |
+          for i in $(seq 1 30); do
+            if ssh prod "cd /opt/saif && docker compose exec -T app node -e \"fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""; then
+              echo "healthy"; exit 0; fi
+            sleep 5
+          done
+          ssh prod "cd /opt/saif && docker compose ps && docker compose logs --tail 50 app migrate"
+          exit 1
