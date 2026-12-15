@@ -83,6 +83,32 @@ jobs:
           \echo '   breakdown values'
           SELECT metric_name, breakdown, count(*) FROM metric_observations
           WHERE metric_name IN ('account_reach','account_views','account_follows_and_unfollows') AND breakdown <> '{}'::jsonb GROUP BY 1,2 ORDER BY 1,2;
+          \echo '== dashboard check 6: Instagram daily account totals, all days, before (PR 3) vs after (PR 4) de-duplication'
+          CREATE TEMP VIEW dd AS
+            SELECT o.metric_name, o.breakdown, o.interval_start, o.value, o.source, o.observed_at,
+                   CASE WHEN o.metric_name <> 'account_follows_and_unfollows' AND o.breakdown ? 'follow_type'
+                        THEN (o.breakdown - 'follow_type') || jsonb_build_object('follower_type', o.breakdown->'follow_type') ELSE o.breakdown END AS nb
+            FROM metric_observations o
+            WHERE o.platform = 'instagram' AND o.publication_id IS NULL AND o.kind = 'interval' AND o.interval_end - o.interval_start = interval '1 day'
+              AND o.quality <> 'rejected' AND NOT EXISTS (SELECT 1 FROM metric_observations c WHERE c.supersedes_id = o.id);
+          CREATE TEMP VIEW dd_before AS SELECT DISTINCT ON (metric_name, breakdown, interval_start) metric_name, nb, interval_start, value, source
+            FROM dd ORDER BY metric_name, breakdown, interval_start, observed_at DESC;
+          CREATE TEMP VIEW dd_after AS SELECT DISTINCT ON (metric_name, nb, interval_start) metric_name, nb, interval_start, value, source
+            FROM dd ORDER BY metric_name, nb, interval_start, (source = 'instagram_api') DESC, observed_at DESC;
+          SELECT coalesce(b.metric_name, a.metric_name) AS metric, coalesce(b.nb, a.nb)::text AS split,
+                 b.rows AS before_rows, b.total AS before_total, a.rows AS after_rows, a.total AS after_total, a.total - b.total AS change,
+                 a.live_days, a.import_days
+          FROM (SELECT metric_name, nb, count(*) AS rows, sum(value) AS total FROM dd_before GROUP BY 1,2) b
+          FULL JOIN (SELECT metric_name, nb, count(*) AS rows, sum(value) AS total, count(*) FILTER (WHERE source='instagram_api') AS live_days,
+                            count(*) FILTER (WHERE source<>'instagram_api') AS import_days FROM dd_after GROUP BY 1,2) a
+            ON a.metric_name = b.metric_name AND a.nb = b.nb ORDER BY 1, 2;
+          \echo '   days whose value changed (before = latest row of any source, possibly twice; after = live API row)'
+          SELECT b.metric_name, b.nb::text AS split, b.interval_start::date AS day, string_agg(b.value::text || ' ' || b.source, ' + ') AS before, max(a.value) || ' ' || max(a.source) AS after
+          FROM dd_before b JOIN dd_after a USING (metric_name, nb, interval_start)
+          GROUP BY 1,2,3 HAVING sum(b.value) <> max(a.value) ORDER BY 1,2,3 LIMIT 60;
+          \echo '   stored rows kept (all sources, all time)'
+          SELECT metric_name, source, count(*) FROM metric_observations
+          WHERE platform='instagram' AND publication_id IS NULL AND metric_name IN ('account_reach','account_views','account_follows_and_unfollows') GROUP BY 1,2 ORDER BY 1,2;
           \echo '== recent partial/failed job errors'
           SELECT context->>'job' AS job, created_at, message, left(coalesce(context->>'errors', context->>'error'), 600) AS errors
           FROM system_logs WHERE service='worker' AND (context->>'outcome'='partial' OR message='job failed')
