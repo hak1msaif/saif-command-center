@@ -1,0 +1,31 @@
+name: Production sync now
+
+# Asks the worker to run one job at its next minute tick (same mechanism as the dashboard's "Sync now").
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Worker job
+        type: choice
+        options: [instagram:hourly, instagram:daily, instagram:catalog, tiktok, tiktok:catalog, youtube, thumbnails, quality]
+
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+      JOB: ${{ inputs.job }}
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Request
+        run: |
+          case "$JOB" in instagram:hourly|instagram:daily|instagram:catalog|tiktok|tiktok:catalog|youtube|thumbnails|quality) ;; *) exit 1;; esac
+          ssh prod "cd /opt/saif && docker compose exec -T db psql -U saif -d saif -v ON_ERROR_STOP=1 -c \"INSERT INTO system_logs (service, level, message, context) VALUES ('web','info','sync requested', jsonb_build_object('job','$JOB','by','github-actions'))\""
