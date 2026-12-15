@@ -2,7 +2,7 @@
  * Prints the request budget for the target production volume (13 originals/day, IG + TikTok, 3 IG Trial
  * Reels per original, optional YouTube Shorts) at month 1 and month 12. Run: npm run budget
  */
-import { LIMITS, planBudget, type PlatformLoad } from "../src/polling/schedule.js";
+import { LIMITS, planBudget, type PlatformLoad } from "../src/polling/schedule.ts";
 
 const ORIGINALS = 13;
 const TRIALS_PER_ORIGINAL = 3;

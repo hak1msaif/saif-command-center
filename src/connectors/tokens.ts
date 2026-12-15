@@ -1,7 +1,7 @@
 /** Returns a usable access token for an integration, refreshing (and re-persisting) it when near expiry. */
 import type pg from "pg";
-import { ApiError } from "./http.js";
-import { type TokenSet, loadTokens, markReauthRequired, needsRefresh, saveTokens } from "./oauth.js";
+import { ApiError } from "./http.ts";
+import { type TokenSet, loadTokens, markReauthRequired, needsRefresh, saveTokens } from "./oauth.ts";
 
 export async function freshAccessToken(
   db: pg.ClientBase,

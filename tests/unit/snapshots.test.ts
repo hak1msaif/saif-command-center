@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   acceleration, engagementRate, intervalDeltas, median, per1000, percentileRank, valueAtAge, wilsonInterval,
-} from "../../src/metrics/snapshots.js";
+} from "../../src/metrics/snapshots.ts";
 
 const t0 = new Date("2026-12-15T12:00:00Z");
 const at = (min: number) => new Date(t0.getTime() + min * 60_000);

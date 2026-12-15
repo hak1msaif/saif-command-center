@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { YouTubeClient, classifyGoogleError, googleAuthorizeUrl, parseIsoDuration, refreshGoogleToken } from "../../src/connectors/youtube.js";
-import { pacificDayBounds } from "../../src/connectors/youtubeSync.js";
-import { pacificMidnight } from "../../src/connectors/quota.js";
-import { noSleep, recordingFetch } from "../fakes/http.js";
+import { YouTubeClient, classifyGoogleError, googleAuthorizeUrl, parseIsoDuration, refreshGoogleToken } from "../../src/connectors/youtube.ts";
+import { pacificDayBounds } from "../../src/connectors/youtubeSync.ts";
+import { pacificMidnight } from "../../src/connectors/quota.ts";
+import { noSleep, recordingFetch } from "../fakes/http.ts";
 
 const fastRetry = { maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 1 };
 

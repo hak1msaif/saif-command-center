@@ -3,10 +3,10 @@
  * → publications + append-only metric_observations. No reach / watch time / retention exists in this API.
  */
 import type pg from "pg";
-import { getMetric } from "../platforms/registry.js";
-import { bucketOf, observationDedupeKey } from "../metrics/dedupe.js";
-import { recordQuotaUse } from "./quota.js";
-import type { TikTokClient, TikTokVideo } from "./tiktok.js";
+import { getMetric } from "../platforms/registry.ts";
+import { bucketOf, observationDedupeKey } from "../metrics/dedupe.ts";
+import { recordQuotaUse } from "./quota.ts";
+import type { TikTokClient, TikTokVideo } from "./tiktok.ts";
 
 export interface TikTokSyncOptions {
   /** newest videos to discover via /v2/video/list/ */

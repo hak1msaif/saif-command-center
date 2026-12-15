@@ -1,9 +1,9 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { InstagramClient } from "../../src/connectors/instagram.js";
-import { syncInstagram } from "../../src/connectors/instagramSync.js";
-import { fakeFetch, path } from "../fakes/graph.js";
-import { freshDb } from "./helpers.js";
+import { InstagramClient } from "../../src/connectors/instagram.ts";
+import { syncInstagram } from "../../src/connectors/instagramSync.ts";
+import { fakeFetch, path } from "../fakes/graph.ts";
+import { freshDb } from "./helpers.ts";
 
 let db: pg.Client;
 const q = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows;

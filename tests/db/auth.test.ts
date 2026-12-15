@@ -1,7 +1,7 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { LOCKOUT, hasRole, hashPassword, login, logout, sessionUser, upsertOwner, verifyPassword } from "../../src/auth/auth.js";
-import { expectDbError, freshDb } from "./helpers.js";
+import { LOCKOUT, hasRole, hashPassword, login, logout, sessionUser, upsertOwner, verifyPassword } from "../../src/auth/auth.ts";
+import { expectDbError, freshDb } from "./helpers.ts";
 
 let db: pg.Client;
 const PW = "correct horse battery staple";

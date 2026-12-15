@@ -1,0 +1,122 @@
+/**
+ * Long-running sync worker (the "worker" service in deploy/compose.prod.yml).
+ * Jobs run one at a time on fixed cadences; a Postgres advisory lock prevents two workers running the same job.
+ * Each run is recorded in system_logs (summaries only, never tokens). This worker only READS platform data; it never publishes.
+ *
+ *   instagram  hourly: newest 50 media, insights for newest 25   | daily: newest 200, insights for 100
+ *   tiktok     every 6 h (once signed in)
+ *   youtube    every 6 h (once signed in); daily Analytics for newest 10 over 28 days
+ */
+import pg from "pg";
+import { describe } from "../src/connectors/http.ts";
+import { InstagramClient } from "../src/connectors/instagram.ts";
+import { syncInstagram } from "../src/connectors/instagramSync.ts";
+import { TikTokClient, refreshTikTokToken } from "../src/connectors/tiktok.ts";
+import { syncTikTok } from "../src/connectors/tiktokSync.ts";
+import { freshAccessToken } from "../src/connectors/tokens.ts";
+import { YouTubeClient, refreshGoogleToken } from "../src/connectors/youtube.ts";
+import { syncYouTube } from "../src/connectors/youtubeSync.ts";
+import { loadKey } from "../src/security/crypto.ts";
+
+const env = process.env;
+if (!env.DATABASE_URL) throw new Error("DATABASE_URL is required");
+const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 3 });
+const SITE = env.PUBLIC_BASE_URL || "https://app.closingsaif.com";
+
+interface Job { name: string; everyMin: number; lockId: number; run: (db: pg.PoolClient, now: Date) => Promise<unknown> | null }
+
+async function log(level: "info" | "warn" | "error", message: string, context: unknown) {
+  console.log(JSON.stringify({ at: new Date().toISOString(), level, message, context }));
+  await pool.query("INSERT INTO system_logs (service, level, message, context) VALUES ('worker',$1,$2,$3)", [level, message, JSON.stringify(context ?? {})]).catch(() => {});
+}
+
+async function connected(db: pg.PoolClient, provider: string): Promise<string[]> {
+  return (await db.query(
+    "SELECT i.id FROM platform_integrations i JOIN social_accounts a ON a.id=i.social_account_id WHERE i.provider=$1 AND a.is_owned AND i.access_token_enc IS NOT NULL AND i.status <> 'expired'",
+    [provider],
+  )).rows.map((r) => r.id);
+}
+
+const key = () => loadKey(env.TOKEN_ENCRYPTION_KEY);
+const keyId = env.TOKEN_ENCRYPTION_KEY_ID || "k1";
+
+const instagram = (mediaLimit: number, insightsLimit: number) => (db: pg.PoolClient, now: Date) => {
+  if (!env.INSTAGRAM_ACCESS_TOKEN) return null;
+  const client = new InstagramClient({
+    token: env.INSTAGRAM_ACCESS_TOKEN, igUserId: env.INSTAGRAM_USER_ID || "17841404198468552",
+    appId: env.META_APP_ID || undefined, appSecret: env.META_APP_SECRET || undefined,
+  });
+  return syncInstagram(db, client, { mediaLimit, insightsLimit, now, allowTokenRefresh: false }).then((s) => ({ ...s, token: { valid: s.token.valid, neverExpires: s.token.neverExpires } }));
+};
+
+const JOBS: Job[] = [
+  { name: "instagram:hourly", everyMin: 60, lockId: 7101, run: instagram(50, 25) },
+  { name: "instagram:daily", everyMin: 24 * 60, lockId: 7102, run: instagram(200, 100) },
+  {
+    name: "tiktok", everyMin: 6 * 60, lockId: 7201,
+    run: async (db, now) => {
+      const ids = await connected(db, "tiktok_display");
+      const cfg = { clientKey: env.TIKTOK_CLIENT_KEY ?? "", clientSecret: env.TIKTOK_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/tiktok/callback/` };
+      const out = [];
+      for (const id of ids) {
+        const t = await freshAccessToken(db, id, key(), keyId, (rt) => refreshTikTokToken(cfg, rt), now);
+        out.push(await syncTikTok(db, new TikTokClient(t.accessToken), { videoLimit: 50, now }));
+      }
+      return ids.length ? out : "not connected";
+    },
+  },
+  {
+    name: "youtube", everyMin: 6 * 60, lockId: 7301,
+    run: async (db, now) => {
+      const ids = await connected(db, "youtube_data");
+      const cfg = { clientId: env.GOOGLE_OAUTH_CLIENT_ID ?? "", clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/google/callback` };
+      const out = [];
+      for (const id of ids) {
+        const t = await freshAccessToken(db, id, key(), keyId, (rt) => refreshGoogleToken(cfg, rt), now);
+        out.push(await syncYouTube(db, new YouTubeClient(t.accessToken), { videoLimit: 50, analyticsLimit: 10, analyticsDays: 28, now }));
+      }
+      return ids.length ? out : "not connected";
+    },
+  },
+];
+
+/** Last successful/attempted run per job, persisted so restarts don't re-run everything at once. */
+async function lastRun(name: string): Promise<Date | null> {
+  const r = await pool.query("SELECT max(created_at) AS t FROM system_logs WHERE service='worker' AND context->>'job'=$1 AND message IN ('job done','job failed','job skipped')", [name]);
+  return r.rows[0].t;
+}
+
+async function tick() {
+  for (const job of JOBS) {
+    const last = await lastRun(job.name);
+    if (last && Date.now() - last.getTime() < job.everyMin * 60_000 - 30_000) continue;
+    const db = await pool.connect();
+    try {
+      const got = await db.query("SELECT pg_try_advisory_lock($1) AS ok", [job.lockId]);
+      if (!got.rows[0].ok) continue;
+      const started = Date.now();
+      try {
+        const p = job.run(db, new Date());
+        if (p === null) { await log("info", "job skipped", { job: job.name, reason: "not configured" }); continue; }
+        const result = await p;
+        await log("info", "job done", { job: job.name, ms: Date.now() - started, result });
+      } catch (e) {
+        await log("error", "job failed", { job: job.name, ms: Date.now() - started, error: describe(e) });
+      } finally {
+        await db.query("SELECT pg_advisory_unlock($1)", [job.lockId]);
+      }
+    } finally {
+      db.release();
+    }
+  }
+}
+
+let stopping = false;
+process.on("SIGTERM", () => { stopping = true; });
+process.on("SIGINT", () => { stopping = true; });
+await log("info", "worker started", { jobs: JOBS.map((j) => `${j.name}/${j.everyMin}m`) });
+while (!stopping) {
+  try { await tick(); } catch (e) { await log("error", "tick failed", { error: describe(e) }); }
+  for (let i = 0; i < 60 && !stopping; i++) await new Promise((r) => setTimeout(r, 1000));
+}
+await pool.end();

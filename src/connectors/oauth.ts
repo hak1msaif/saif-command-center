@@ -3,7 +3,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
-import { decryptSecret, encryptSecret } from "../security/crypto.js";
+import { decryptSecret, encryptSecret } from "../security/crypto.ts";
 
 export interface TokenSet {
   accessToken: string;

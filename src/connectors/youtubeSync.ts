@@ -3,11 +3,11 @@
  * Analytics intervals for the newest uploads → publications + append-only metric_observations.
  */
 import type pg from "pg";
-import { getMetric, type Provider } from "../platforms/registry.js";
-import { bucketOf, observationDedupeKey } from "../metrics/dedupe.js";
-import { describe } from "./http.js";
-import { pacificMidnight, quotaRemaining, recordQuotaUse } from "./quota.js";
-import { DAILY_QUOTA, type YouTubeClient } from "./youtube.js";
+import { getMetric, type Provider } from "../platforms/registry.ts";
+import { bucketOf, observationDedupeKey } from "../metrics/dedupe.ts";
+import { describe } from "./http.ts";
+import { pacificMidnight, quotaRemaining, recordQuotaUse } from "./quota.ts";
+import { DAILY_QUOTA, type YouTubeClient } from "./youtube.ts";
 
 export interface YtSyncOptions {
   /** newest uploads to discover and refresh counters for */

@@ -2,10 +2,10 @@
  * Instagram sync: account reconciliation, media discovery, media insights, account totals → append-only observations.
  */
 import type pg from "pg";
-import { getMetric } from "../platforms/registry.js";
-import { bucketOf, observationDedupeKey } from "../metrics/dedupe.js";
-import { describe } from "./http.js";
-import { type InstagramClient, type IgMedia, GRAPH_VERSION, mediaKindOf } from "./instagram.js";
+import { getMetric } from "../platforms/registry.ts";
+import { bucketOf, observationDedupeKey } from "../metrics/dedupe.ts";
+import { describe } from "./http.ts";
+import { type InstagramClient, type IgMedia, GRAPH_VERSION, mediaKindOf } from "./instagram.ts";
 
 export interface IgSyncOptions {
   /** how many of the newest media items to discover/update */

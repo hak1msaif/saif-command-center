@@ -1,10 +1,10 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { migrate } from "../../src/db/migrate.js";
-import { seedMetricDefinitions } from "../../src/db/seed.js";
-import { METRICS } from "../../src/platforms/registry.js";
-import { publishJobHash, idempotencyKey } from "../../src/publishing/jobHash.js";
-import { TEST_DB, expectDbError, freshDb } from "./helpers.js";
+import { migrate } from "../../src/db/migrate.ts";
+import { seedMetricDefinitions } from "../../src/db/seed.ts";
+import { METRICS } from "../../src/platforms/registry.ts";
+import { publishJobHash, idempotencyKey } from "../../src/publishing/jobHash.ts";
+import { TEST_DB, expectDbError, freshDb } from "./helpers.ts";
 
 let db: pg.Client;
 let owner: string, editor: string, account: string, master: string, pub: string, asset: string;

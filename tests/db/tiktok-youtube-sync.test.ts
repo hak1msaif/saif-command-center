@@ -1,14 +1,14 @@
 import { randomBytes } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ensureIntegration, loadTokens, markReauthRequired, saveTokens } from "../../src/connectors/oauth.js";
-import { TikTokClient } from "../../src/connectors/tiktok.js";
-import { COVER_TTL_MS, syncTikTok } from "../../src/connectors/tiktokSync.js";
-import { YouTubeClient } from "../../src/connectors/youtube.js";
-import { syncYouTube } from "../../src/connectors/youtubeSync.js";
-import { pacificMidnight, recordQuotaUse } from "../../src/connectors/quota.js";
-import { noSleep, recordingFetch } from "../fakes/http.js";
-import { freshDb } from "./helpers.js";
+import { ensureIntegration, loadTokens, markReauthRequired, saveTokens } from "../../src/connectors/oauth.ts";
+import { TikTokClient } from "../../src/connectors/tiktok.ts";
+import { COVER_TTL_MS, syncTikTok } from "../../src/connectors/tiktokSync.ts";
+import { YouTubeClient } from "../../src/connectors/youtube.ts";
+import { syncYouTube } from "../../src/connectors/youtubeSync.ts";
+import { pacificMidnight, recordQuotaUse } from "../../src/connectors/quota.ts";
+import { noSleep, recordingFetch } from "../fakes/http.ts";
+import { freshDb } from "./helpers.ts";
 
 let db: pg.Client;
 const q = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows;
@@ -131,8 +131,8 @@ describe("syncYouTube", () => {
 
 describe("freshAccessToken", () => {
   it("keeps a valid token, refreshes near expiry (keeping Google's refresh token) and flags revoked sign-ins", async () => {
-    const { freshAccessToken } = await import("../../src/connectors/tokens.js");
-    const { ApiError } = await import("../../src/connectors/http.js");
+    const { freshAccessToken } = await import("../../src/connectors/tokens.ts");
+    const { ApiError } = await import("../../src/connectors/http.ts");
     const acct = (await q("INSERT INTO social_accounts (platform, platform_account_id, handle) VALUES ('youtube','UCx','x') RETURNING id"))[0].id;
     const id = await ensureIntegration(db, acct, "youtube_data", "v3");
     const key = randomBytes(32);

@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { importBuzzfyInstagram, num } from "../../src/importers/buzzfy.js";
-import { confirmHiddenReelsAsTrials } from "../../src/importers/trialReels.js";
-import { freshDb } from "./helpers.js";
+import { importBuzzfyInstagram, num } from "../../src/importers/buzzfy.ts";
+import { confirmHiddenReelsAsTrials } from "../../src/importers/trialReels.ts";
+import { freshDb } from "./helpers.ts";
 
 const dir = join(import.meta.dirname, "..", "fixtures", "buzzfy");
 const pulledAt = new Date("2026-12-15T08:10:51Z");

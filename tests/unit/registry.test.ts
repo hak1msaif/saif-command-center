@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { METRICS, UnsupportedMetricError, assertSupported, metricsFor } from "../../src/platforms/registry.js";
+import { METRICS, UnsupportedMetricError, assertSupported, metricsFor } from "../../src/platforms/registry.ts";
 
 describe("metric registry", () => {
   it("has unique keys and an official source for every metric", () => {

@@ -1,6 +1,6 @@
 /** Usage: DATABASE_URL=... npm run confirm:trials -- <handle> "<who confirmed, when>" */
 import pg from "pg";
-import { confirmHiddenReelsAsTrials } from "../src/importers/trialReels.js";
+import { confirmHiddenReelsAsTrials } from "../src/importers/trialReels.ts";
 
 const [handle, confirmedBy] = process.argv.slice(2);
 if (!handle || !confirmedBy || !process.env.DATABASE_URL) {

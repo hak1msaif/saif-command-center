@@ -25,6 +25,10 @@ Updated 2026-12-15. "Completed" means implemented **and** covered by passing tes
 
 - [x] Dashboard shell (web/, Next.js 16 + Tailwind 4): brand palette, owner sign-in with lockout, server-side sessions, RBAC on every page, Overview / Content (filters, Trial Reels, provenance + provisional markers) / Integrations (token lifetimes, budgets) — tests/db/auth.test.ts, CI web build
 
+- [x] Hosted TikTok/YouTube sign-in (owner-only, PKCE, state bound to the signed-in owner) on the Integrations page — web/app/api/auth/
+- [x] Scheduled read-only sync worker (Instagram hourly + daily deep pass; TikTok/YouTube every 6 h once connected; advisory locks; runs logged to system_logs) — scripts/scheduler.ts, `worker` service
+- [x] Production import workflow for historical exports (Actions → Production import) — .github/workflows/production-import.yml
+
 ## In progress
 - [ ] Phase 2 data foundation (see Pending)
 

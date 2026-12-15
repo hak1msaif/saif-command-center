@@ -24,8 +24,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "csv-parse/sync";
 import type pg from "pg";
-import { assertSupported } from "../platforms/registry.js";
-import { observationDedupeKey } from "../metrics/dedupe.js";
+import { assertSupported } from "../platforms/registry.ts";
+import { observationDedupeKey } from "../metrics/dedupe.ts";
 
 export interface BuzzfyImportOptions {
   dir: string;

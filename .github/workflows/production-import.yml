@@ -1,0 +1,58 @@
+name: Production import
+
+# One-off, owner-triggered imports of historical exports into the production database.
+# Imports are additive and idempotent (re-running the same files is skipped by file hash).
+on:
+  workflow_dispatch:
+    inputs:
+      dataset:
+        description: Export to import
+        type: choice
+        options: [buzzfy-2026-12-15]
+      confirm_trials:
+        description: Also tag hidden-from-grid Reels as Trial Reels (owner confirmed 2026-12-15)
+        type: boolean
+        default: true
+
+concurrency: { group: deploy-production, cancel-in-progress: false }
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data/${{ inputs.dataset }}
+          path: data
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Upload export
+        run: |
+          ssh prod "mkdir -p /opt/saif/imports/${{ inputs.dataset }} && chmod 755 /opt/saif/imports /opt/saif/imports/${{ inputs.dataset }}"
+          scp data/buzzfy/*.csv prod:/opt/saif/imports/${{ inputs.dataset }}/
+          ssh prod "chmod 644 /opt/saif/imports/${{ inputs.dataset }}/*.csv"
+      - name: Import
+        run: |
+          ssh prod "cd /opt/saif && docker compose run --rm -T --no-deps -v /opt/saif/imports/${{ inputs.dataset }}:/imports:ro app \
+            npx tsx scripts/import-buzzfy.ts /imports hak1msaif 2026-12-15T08:48:00Z" | tee import.json
+      - name: Tag Trial Reels
+        if: ${{ inputs.confirm_trials }}
+        run: |
+          ssh prod "cd /opt/saif && docker compose run --rm -T --no-deps app \
+            npx tsx scripts/confirm-trial-reels.ts hak1msaif 'Hakim, in project chat 2026-12-15 08:52 UTC'" | tee trials.json
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Production import: ${{ inputs.dataset }}"
+            echo '```json'; cat import.json 2>/dev/null | head -c 6000; echo; cat trials.json 2>/dev/null; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

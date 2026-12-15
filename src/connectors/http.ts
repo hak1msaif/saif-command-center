@@ -2,7 +2,7 @@
  * Small HTTP layer shared by connectors: JSON fetch with retry/backoff, timeouts and secret-safe errors.
  * `fetchImpl` is injectable so connectors are tested against recorded/fake responses without network.
  */
-import { redact } from "../security/crypto.js";
+import { redact } from "../security/crypto.ts";
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 

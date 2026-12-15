@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { decryptSecret, encryptSecret, loadKey, redact } from "../../src/security/crypto.js";
-import { idempotencyKey, publishJobHash, trialReelOptions } from "../../src/publishing/jobHash.js";
-import { bucketOf, observationDedupeKey } from "../../src/metrics/dedupe.js";
+import { decryptSecret, encryptSecret, loadKey, redact } from "../../src/security/crypto.ts";
+import { idempotencyKey, publishJobHash, trialReelOptions } from "../../src/publishing/jobHash.ts";
+import { bucketOf, observationDedupeKey } from "../../src/metrics/dedupe.ts";
 
 describe("token encryption", () => {
   const key = randomBytes(32);

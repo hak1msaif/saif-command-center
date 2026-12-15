@@ -7,11 +7,12 @@
  */
 import { createServer } from "node:http";
 import pg from "pg";
-import { describe } from "../src/connectors/http.js";
-import { type TokenSet, ensureIntegration, makeCodeVerifier, saveTokens } from "../src/connectors/oauth.js";
-import { TikTokClient, exchangeTikTokCode, tiktokAuthorizeUrl } from "../src/connectors/tiktok.js";
-import { YouTubeClient, exchangeGoogleCode, googleAuthorizeUrl } from "../src/connectors/youtube.js";
-import { loadKey } from "../src/security/crypto.js";
+import { describe } from "../src/connectors/http.ts";
+import { completeGoogleSignIn, completeTikTokSignIn } from "../src/connectors/connect.ts";
+import { makeCodeVerifier } from "../src/connectors/oauth.ts";
+import { tiktokAuthorizeUrl } from "../src/connectors/tiktok.ts";
+import { googleAuthorizeUrl } from "../src/connectors/youtube.ts";
+import { loadKey } from "../src/security/crypto.ts";
 
 const platform = process.argv[2];
 if (platform !== "tiktok" && platform !== "youtube") {
@@ -47,33 +48,12 @@ const { url, state } = tiktok ? tiktokAuthorizeUrl(tiktok, verifier) : googleAut
 
 async function finish(code: string): Promise<string> {
   await db.connect();
-  let tokens: TokenSet;
-  let accountId: string;
   if (tiktok) {
-    tokens = await exchangeTikTokCode(tiktok, code, verifier);
-    const u = await new TikTokClient(tokens.accessToken).user();
-    accountId = (await db.query(
-      `INSERT INTO social_accounts (platform, platform_account_id, handle, display_name, account_type) VALUES ('tiktok',$1,$2,$3,'personal')
-       ON CONFLICT (platform, platform_account_id) DO UPDATE SET handle=EXCLUDED.handle RETURNING id`,
-      [u.open_id, (u.username as string) ?? u.open_id, (u.display_name as string) ?? null],
-    )).rows[0].id;
-    const id = await ensureIntegration(db, accountId, "tiktok_display", "v2");
-    await saveTokens(db, id, tokens, key, keyId);
-    return `TikTok @${u.username ?? u.open_id} connected (scopes: ${tokens.scopes.join(", ")}; refresh valid until ${tokens.refreshExpiresAt?.toISOString().slice(0, 10)})`;
+    const r = await completeTikTokSignIn(db, tiktok, code, verifier, key, keyId);
+    return `TikTok ${r.label} connected (scopes: ${r.scopes.join(", ")}; sign-in valid until ${r.refreshExpiresAt?.toISOString().slice(0, 10)})`;
   }
-  tokens = await exchangeGoogleCode(google!, code, verifier);
-  if (!tokens.refreshToken) throw new Error("Google returned no refresh token; remove the app's access at myaccount.google.com/permissions and retry");
-  const ch = await new YouTubeClient(tokens.accessToken).myChannel();
-  accountId = (await db.query(
-    `INSERT INTO social_accounts (platform, platform_account_id, handle, display_name, account_type) VALUES ('youtube',$1,$2,$3,'creator')
-     ON CONFLICT (platform, platform_account_id) DO UPDATE SET handle=EXCLUDED.handle, display_name=EXCLUDED.display_name RETURNING id`,
-    [ch.id, ch.customUrl ?? ch.id, ch.title],
-  )).rows[0].id;
-  for (const provider of ["youtube_data", "youtube_analytics"]) {
-    const id = await ensureIntegration(db, accountId, provider, provider === "youtube_data" ? "v3" : "v2");
-    await saveTokens(db, id, tokens, key, keyId);
-  }
-  return `YouTube channel "${ch.title}" connected (scopes: ${tokens.scopes.join(", ")}). Note: while the Google project is in Testing, sign-in lasts 7 days.`;
+  const r = await completeGoogleSignIn(db, google!, code, verifier, key, keyId);
+  return `YouTube channel "${r.label}" connected (scopes: ${r.scopes.join(", ")}). While the Google project is in Testing, sign-in lasts 7 days.`;
 }
 
 const server = createServer(async (req, res) => {

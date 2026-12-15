@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { makeCodeVerifier, needsRefresh, rfc7636Challenge, tiktokCodeChallenge } from "../../src/connectors/oauth.js";
+import { makeCodeVerifier, needsRefresh, rfc7636Challenge, tiktokCodeChallenge } from "../../src/connectors/oauth.ts";
 import {
   TikTokClient, classifyTikTokError, exchangeTikTokCode, refreshTikTokToken, tiktokAuthorizeUrl,
-} from "../../src/connectors/tiktok.js";
-import { noSleep, recordingFetch } from "../fakes/http.js";
+} from "../../src/connectors/tiktok.ts";
+import { noSleep, recordingFetch } from "../fakes/http.ts";
 
 const cfg = { clientKey: "ck", clientSecret: "cs", redirectUri: "http://localhost:3000/api/auth/tiktok/callback/" };
 const fastRetry = { maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 1 };

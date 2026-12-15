@@ -5,7 +5,7 @@
  */
 import { createInterface } from "node:readline";
 import pg from "pg";
-import { MIN_PASSWORD_LENGTH, upsertOwner } from "../src/auth/auth.js";
+import { MIN_PASSWORD_LENGTH, upsertOwner } from "../src/auth/auth.ts";
 
 const [email, name = "Owner"] = process.argv.slice(2);
 if (!email || !process.env.DATABASE_URL) {

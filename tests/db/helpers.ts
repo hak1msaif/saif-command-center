@@ -1,5 +1,5 @@
 import pg from "pg";
-import { migrate } from "../../src/db/migrate.js";
+import { migrate } from "../../src/db/migrate.ts";
 
 export const TEST_DB = process.env.TEST_DATABASE_URL ?? "postgres://saif:saif_dev@localhost:5432/saif_test";
 

@@ -10,8 +10,8 @@
  * Only metrics in the registry are requested. Rate-limit usage from X-Business-Use-Case-Usage is tracked.
  */
 import { createHmac } from "node:crypto";
-import { metricsFor, type MediaKind } from "../platforms/registry.js";
-import { ApiError, DEFAULT_RETRY, fetchJson, type FetchLike, type RetryPolicy, sleep } from "./http.js";
+import { metricsFor, type MediaKind } from "../platforms/registry.ts";
+import { ApiError, DEFAULT_RETRY, fetchJson, type FetchLike, type RetryPolicy, sleep } from "./http.ts";
 
 export const GRAPH_VERSION = "v26.0"; // released 2026-07-29 (developers.facebook.com/docs/graph-api/changelog/versions)
 

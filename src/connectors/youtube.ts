@@ -5,8 +5,8 @@
  *   Analytics reports have 48-72 h latency: recent days are stored as provisional.
  * Google projects in "Testing" publishing status issue refresh tokens that expire after 7 days.
  */
-import { ApiError, DEFAULT_RETRY, fetchJson, type FetchLike, type RetryPolicy, sleep } from "./http.js";
-import { type TokenSet, makeState, rfc7636Challenge } from "./oauth.js";
+import { ApiError, DEFAULT_RETRY, fetchJson, type FetchLike, type RetryPolicy, sleep } from "./http.ts";
+import { type TokenSet, makeState, rfc7636Challenge } from "./oauth.ts";
 
 export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.readonly",

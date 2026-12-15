@@ -3,7 +3,7 @@
  * Example: npm run import:buzzfy -- /mnt/project-files/exports/buzzfy hak1msaif 2026-12-15T08:10:51Z
  */
 import pg from "pg";
-import { importBuzzfyInstagram } from "../src/importers/buzzfy.js";
+import { importBuzzfyInstagram } from "../src/importers/buzzfy.ts";
 
 const [dir, handle, pulledAt] = process.argv.slice(2);
 if (!dir || !handle || !pulledAt || !process.env.DATABASE_URL) {

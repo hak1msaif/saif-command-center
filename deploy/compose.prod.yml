@@ -44,8 +44,22 @@ services:
     environment:
       DATABASE_URL: postgres://saif:${POSTGRES_PASSWORD}@db:5432/saif
       APP_VERSION: ${IMAGE_TAG:-latest}
+      PUBLIC_BASE_URL: https://app.closingsaif.com
       PORT: "3000"
       HOSTNAME: 0.0.0.0
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Read-only platform syncs on a schedule (scripts/scheduler.ts). Never publishes.
+  worker:
+    image: saif-app:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://saif:${POSTGRES_PASSWORD}@db:5432/saif
+      PUBLIC_BASE_URL: https://app.closingsaif.com
+    command: ["npx", "tsx", "scripts/scheduler.ts"]
+    healthcheck: { disable: true }
     depends_on:
       migrate: { condition: service_completed_successfully }
 

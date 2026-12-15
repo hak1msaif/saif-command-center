@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LIMITS, nextIntervalMin, planBudget, steadyStatePollsPerDay, tierFor } from "../../src/polling/schedule.js";
+import { LIMITS, nextIntervalMin, planBudget, steadyStatePollsPerDay, tierFor } from "../../src/polling/schedule.ts";
 
 describe("polling tiers", () => {
   it("matches the requested cadence by age", () => {

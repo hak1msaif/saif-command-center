@@ -4,13 +4,13 @@
  *   npm run sync:youtube -- [--videos 50] [--analytics 10] [--days 28]
  */
 import pg from "pg";
-import { describe } from "../src/connectors/http.js";
-import { TikTokClient, refreshTikTokToken } from "../src/connectors/tiktok.js";
-import { syncTikTok } from "../src/connectors/tiktokSync.js";
-import { freshAccessToken } from "../src/connectors/tokens.js";
-import { YouTubeClient, refreshGoogleToken } from "../src/connectors/youtube.js";
-import { syncYouTube } from "../src/connectors/youtubeSync.js";
-import { loadKey } from "../src/security/crypto.js";
+import { describe } from "../src/connectors/http.ts";
+import { TikTokClient, refreshTikTokToken } from "../src/connectors/tiktok.ts";
+import { syncTikTok } from "../src/connectors/tiktokSync.ts";
+import { freshAccessToken } from "../src/connectors/tokens.ts";
+import { YouTubeClient, refreshGoogleToken } from "../src/connectors/youtube.ts";
+import { syncYouTube } from "../src/connectors/youtubeSync.ts";
+import { loadKey } from "../src/security/crypto.ts";
 
 const platform = process.argv[2];
 const arg = (name: string, d: number) => {

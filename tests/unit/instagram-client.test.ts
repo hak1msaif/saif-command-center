@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { InstagramClient, classifyGraphError, mediaKindOf, parseBucUsage, tokenFlavor } from "../../src/connectors/instagram.js";
-import { safeUrl } from "../../src/connectors/http.js";
-import { fakeFetch, path } from "../fakes/graph.js";
+import { InstagramClient, classifyGraphError, mediaKindOf, parseBucUsage, tokenFlavor } from "../../src/connectors/instagram.ts";
+import { safeUrl } from "../../src/connectors/http.ts";
+import { fakeFetch, path } from "../fakes/graph.ts";
 
 const noSleep = async () => {};
 const FB = "EAAtestfacebooktoken";

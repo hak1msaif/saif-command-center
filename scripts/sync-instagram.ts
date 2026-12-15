@@ -4,9 +4,9 @@
  *   npm run sync:instagram -- [--media 50] [--insights 25] [--refresh]
  */
 import pg from "pg";
-import { InstagramClient } from "../src/connectors/instagram.js";
-import { syncInstagram } from "../src/connectors/instagramSync.js";
-import { describe } from "../src/connectors/http.js";
+import { InstagramClient } from "../src/connectors/instagram.ts";
+import { syncInstagram } from "../src/connectors/instagramSync.ts";
+import { describe } from "../src/connectors/http.ts";
 
 const arg = (name: string, d: number) => {
   const i = process.argv.indexOf(`--${name}`);

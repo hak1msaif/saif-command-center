@@ -6,8 +6,8 @@
  * Rate limit: 600 req/min per endpoint (HTTP 429, error.code "rate_limit_exceeded").
  * Display API is public counters only: no reach, watch time or retention (see docs/INTEGRATION_MATRIX.md).
  */
-import { ApiError, DEFAULT_RETRY, fetchJson, type FetchLike, type RetryPolicy, sleep } from "./http.js";
-import { type TokenSet, makeState, tiktokCodeChallenge } from "./oauth.js";
+import { ApiError, DEFAULT_RETRY, fetchJson, type FetchLike, type RetryPolicy, sleep } from "./http.ts";
+import { type TokenSet, makeState, tiktokCodeChallenge } from "./oauth.ts";
 
 export const TIKTOK_SCOPES = ["user.info.basic", "user.info.profile", "user.info.stats", "video.list"];
 const API = "https://open.tiktokapis.com";

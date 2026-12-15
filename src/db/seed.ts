@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { METRICS } from "../platforms/registry.js";
+import { METRICS } from "../platforms/registry.ts";
 
 const KIND_MAP: Record<string, string> = { short: "short", long_form: "long_form", reel: "reel", story: "story", carousel: "carousel", image: "image", video: "video" };
 
