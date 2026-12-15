@@ -24,7 +24,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   ]);
   // Worst health across collection jobs, so the top bar never shows "synced" while a job is failing, partial or stale.
   const health = jobs.length ? jobs.map((j) => jobHealth(j)).reduce((w, h) => (WORST.indexOf(h) > WORST.indexOf(w) ? h : w), "success" as JobHealth) : null;
+  const staging = process.env.APP_ENV === "staging";
   return (
+    <>
+      {staging && (
+        <div role="note" className="pointer-events-none fixed left-1/2 top-0 z-[60] -translate-x-1/2 rounded-b-md bg-warn px-3 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-black">
+          Staging copy · changes here never reach the live app
+        </div>
+      )}
       <AppShell
         user={{ displayName: user.displayName, role: user.role }} roleRank={RANK[user.role] ?? 0}
         initialCollapsed={jar.get("saif_nav")?.value === "c"} lastSync={sync.t ? new Date(sync.t).toISOString() : null}
@@ -33,5 +40,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       >
         {children}
       </AppShell>
+    </>
   );
 }

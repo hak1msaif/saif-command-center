@@ -1,0 +1,98 @@
+name: Deploy staging
+
+# Manual only. Builds any branch into the staging stack at https://staging.closingsaif.com (same droplet, separate
+# compose project "saif-staging", own database and keys, no worker, no platform secrets). Production is not touched,
+# except that its database is read once by pg_dump when "refresh_data" is ticked (or on the first run).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to deploy
+        required: true
+        default: main
+      refresh_data:
+        description: Replace staging data with a fresh copy of production (scrubbed)
+        type: boolean
+        default: false
+
+concurrency: { group: deploy-staging, cancel-in-progress: false }
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    environment: production
+    if: ${{ vars.DEPLOY_HOST != '' }}
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Upload and build
+        run: |
+          echo "Deploying $(git rev-parse --short HEAD) ($REF) to staging"
+          git archive --format=tar HEAD | ssh prod "mkdir -p /opt/saif-staging/src && rm -rf /opt/saif-staging/src/* && tar -x -C /opt/saif-staging/src"
+          # Staging has its own generated database password and token key; production's .env.server is never read.
+          ssh prod "set -euo pipefail; cd /opt/saif-staging && umask 077 \
+            && if [ ! -f .env ]; then printf 'POSTGRES_PASSWORD=%s\nTOKEN_ENCRYPTION_KEY=%s\nTOKEN_ENCRYPTION_KEY_ID=staging1\nDISPLAY_TIMEZONE=America/New_York\n' \
+                 \"\$(openssl rand -hex 24)\" \"\$(openssl rand -base64 32)\" > .env; fi \
+            && cp src/deploy/compose.staging.yml compose.yml \
+            && (docker network inspect saif-edge >/dev/null 2>&1 || docker network create saif-edge) \
+            && docker build -t saif-app:staging src"
+        env:
+          REF: ${{ inputs.ref }}
+      - name: Refresh data from production
+        # Runs when asked, and always on the very first staging deploy (no owner account would exist otherwise).
+        run: |
+          ssh prod "REFRESH=${{ inputs.refresh_data }} bash -s" <<'EOF'
+          set -euo pipefail
+          umask 077
+          if [ "$REFRESH" != "true" ] && [ -f /opt/saif-staging/.seeded ]; then echo "Keeping existing staging data"; exit 0; fi
+          mkdir -p /opt/saif-staging/tmp
+          # Read-only dump of production (same command as the nightly backup).
+          (cd /opt/saif && docker compose exec -T db pg_dump -U saif -d saif -Fc) > /opt/saif-staging/tmp/prod.dump
+          test -s /opt/saif-staging/tmp/prod.dump
+          cd /opt/saif-staging
+          S="docker compose -p saif-staging"
+          $S stop app || true
+          $S up -d db
+          for i in $(seq 1 30); do $S exec -T db pg_isready -U saif -d saif >/dev/null 2>&1 && break; sleep 2; done
+          $S exec -T db psql -U saif -d postgres -c "DROP DATABASE IF EXISTS saif WITH (FORCE)" -c "CREATE DATABASE saif OWNER saif"
+          $S exec -T db pg_restore -U saif -d saif --no-owner --exit-on-error < tmp/prod.dump
+          rm -f tmp/prod.dump
+          # Scrub: no platform tokens, no live sessions or login history from production.
+          $S exec -T db psql -U saif -d saif -v ON_ERROR_STOP=1 -c "
+            UPDATE platform_integrations SET access_token_enc = NULL, refresh_token_enc = NULL, token_key_id = NULL, status = 'revoked',
+                   last_error = 'Staging copy: tokens removed';
+            DELETE FROM app_sessions;
+            DELETE FROM login_attempts;"
+          date -u +%FT%TZ > /opt/saif-staging/.seeded
+          echo "Staging data refreshed from production and scrubbed"
+          EOF
+      - name: Start
+        run: |
+          ssh prod "cd /opt/saif-staging && test -f compose.yml && docker compose -p saif-staging up -d --remove-orphans"
+      - name: Check health
+        run: |
+          for i in $(seq 1 30); do
+            if ssh prod "cd /opt/saif-staging && docker compose -p saif-staging exec -T app node -e \"fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""; then
+              echo "healthy"; exit 0; fi
+            sleep 5
+          done
+          ssh prod "cd /opt/saif-staging && docker compose -p saif-staging logs --tail 80 app migrate" || true
+          exit 1
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Staging: \`${{ inputs.ref }}\` ($(git rev-parse --short HEAD))"
+            echo "Data refreshed from production: ${{ inputs.refresh_data }}"
+            echo "URL: https://staging.closingsaif.com (sign in with the same owner account; sessions are separate)"
+          } >> "$GITHUB_STEP_SUMMARY"

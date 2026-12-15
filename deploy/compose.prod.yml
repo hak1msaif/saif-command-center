@@ -11,6 +11,8 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    # "edge" lets Caddy reach the staging app (separate compose project) for staging.closingsaif.com.
+    networks: [default, edge]
     depends_on: [app]
 
   db:
@@ -62,6 +64,9 @@ services:
     healthcheck: { disable: true }
     depends_on:
       migrate: { condition: service_completed_successfully }
+
+networks:
+  edge: { external: true, name: saif-edge }
 
 volumes:
   pgdata: {}
