@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { ORG_AGENTS } from "../agents/org.ts";
 import type { McpPrincipal } from "./oauth.ts";
 import * as T from "./tools.ts";
+import { briefSchema } from "../agents/brief.ts";
 import * as A from "./analytics.ts";
 
 /**
@@ -173,6 +174,12 @@ export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpS
       }),
       annotations: draft,
     }, run("propose_script_draft", "saif:propose", (a) => T.proposeScriptDraft(db, who, a)));
+    server.registerTool("propose_creative_assignment", {
+      title: "Propose a structured creative assignment",
+      description: "Files one complete creative brief (every field the SAIF directive lists). It is NOT produced: Hakim reviews it in the Decision Center. If he accepts, the Command Center creates the content item, mints its ID and asks the Editorial Director for a script draft, which still needs his script approval. Quote analytics only from the analytics tools, with dates; never invent numbers.",
+      inputSchema: briefSchema,
+      annotations: draft,
+    }, run("propose_creative_assignment", "saif:propose", (a) => T.proposeCreativeAssignment(db, who, a)));
   }
   return server;
 }

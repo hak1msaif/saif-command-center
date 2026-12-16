@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { ORG_AGENTS, sendOrgMessage, type OrgAgent } from "../agents/org.ts";
+import { applyBrief, briefSchema } from "../agents/brief.ts";
 import type { McpPrincipal } from "./oauth.ts";
 
 /**
@@ -83,7 +84,7 @@ export async function getThread(db: Db, id: string) {
 
 // ---------------------------------------------------------------- proposals (owner approves before anything happens)
 
-async function propose(db: Db, who: McpPrincipal, kind: "war_room_message" | "script_draft", summary: string, payload: object) {
+async function propose(db: Db, who: McpPrincipal, kind: "war_room_message" | "script_draft" | "creative_assignment", summary: string, payload: object) {
   const open = (await db.query("SELECT count(*)::int AS n FROM mcp_proposals WHERE grant_id = $1 AND status = 'pending'", [who.grantId])).rows[0].n as number;
   if (open >= 20) throw fail("20 drafts from this chat are already waiting for Hakim; ask him to review them first");
   const r = (await db.query("INSERT INTO mcp_proposals (grant_id, kind, summary, payload) VALUES ($1, $2, $3, $4) RETURNING id",
@@ -99,6 +100,14 @@ export async function proposeWarRoomMessage(db: Db, who: McpPrincipal, m: { to: 
   if (!body || body.length > 8000) throw fail("Write a message (up to 8,000 characters)");
   if (m.threadId && !(await db.query("SELECT 1 FROM agent_threads WHERE id = $1", [m.threadId])).rowCount) throw fail("Conversation not found");
   return propose(db, who, "war_room_message", `Message to ${m.to === "all" ? "everyone" : m.to}: ${body.replace(/\s+/g, " ")}`, { to: m.to, body, thread_id: m.threadId ?? null });
+}
+
+/** A full creative brief from a connected chat (the Chief Creative Director in ChatGPT). Accepting it creates the content
+ *  item and queues the Editorial Director's script draft, exactly like a brief filed inside the Command Center. */
+export async function proposeCreativeAssignment(db: Db, who: McpPrincipal, b: unknown) {
+  const r = briefSchema.safeParse(b);
+  if (!r.success) throw fail(`The brief is incomplete: ${r.error.issues.slice(0, 4).map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
+  return propose(db, who, "creative_assignment", `Creative assignment: ${r.data.working_title}`, r.data);
 }
 
 export async function proposeScriptDraft(db: Db, who: McpPrincipal, d: { code: string; title: string; body: string; hooks?: string[]; notes?: string | null }) {
@@ -127,7 +136,10 @@ export async function decideProposal(db: pg.PoolClient | pg.Client, user: { id: 
   let note = "Rejected";
   if (approve) {
     const d = p.payload;
-    if (p.kind === "war_room_message") {
+    if (p.kind === "creative_assignment") {
+      const client = (await db.query("SELECT c.client_name FROM mcp_grants g JOIN mcp_clients c ON c.client_id = g.client_id WHERE g.id = $1", [p.grant_id])).rows[0];
+      note = (await applyBrief(db, d, { userId: user.id, authorAgentId: null, source: `an AI chat (${client?.client_name ?? "connector"})` })).note;
+    } else if (p.kind === "war_room_message") {
       const r = await sendOrgMessage(db, user, { threadId: d.thread_id, to: d.to as OrgAgent | "all", body: d.body });
       note = `Sent to the War Room (${r.tasks.map((t) => t.task_code).join(", ")})`;
     } else {

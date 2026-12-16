@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CheckCheck, GitCompare, History, OctagonAlert, ScrollText } from "lucide-react";
+import { BookOpen, Bot, CheckCheck, FlaskConical, GitCompare, History, MessageSquare, OctagonAlert, ScrollText } from "lucide-react";
 import { recentDecisions, scriptsToReview, founderView, type ScriptReview } from "../../../lib/data/founder";
 import { currentUser } from "../../../lib/session";
 import { fmtDate, fmtDuration } from "../../../lib/format";
@@ -7,13 +7,15 @@ import { parseScript, STATE_LABEL, type ContentState } from "../../../lib/produc
 import { Badge, Card, CardHeader, EmptyState, Notice, PageHeader, buttonCls, cx } from "../../../components/ui";
 import { PriorityBadge, StateBadge, areaCls, isOverdue } from "../../../components/production";
 import { approveScripts, decideScript } from "../production/actions";
+import { decisionInbox } from "../../../lib/data/decisions";
+import { AgentResult, ChatDrafts } from "../../../components/decisions";
 
 export const metadata = { title: "Decision Center" };
 type SP = Promise<Record<string, string | undefined>>;
 
 const TYPE_LABEL: Record<string, string> = {
   script_version: "Script", final_asset: "Final edit", trial_experiment: "Trial variants", main_distribution: "Main publication",
-  publish_job: "Publish job", trial_graduation: "Trial graduation", filming_concept: "Filming concept",
+  publish_job: "Publish job", trial_graduation: "Trial graduation", filming_concept: "Filming concept", agent_version: "Agent instructions",
 };
 
 /** Founder decisions whose approval screen is not built yet, and what each one is waiting on. */
@@ -25,10 +27,19 @@ const NOT_YET: Partial<Record<ContentState, string>> = {
 
 export default async function DecisionsPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  const [scripts, history, f, user] = await Promise.all([scriptsToReview(), recentDecisions(30), founderView(), currentUser()]);
+  const [scripts, history, f, user, inbox] = await Promise.all([scriptsToReview(), recentDecisions(30), founderView(), currentUser(), decisionInbox()]);
   const isOwner = user?.role === "owner";
   const other = f.needsYou.filter((c) => c.state !== "script_ready_for_review");
-  const total = scripts.length + other.length;
+  const brandDrafts = inbox.brand.reduce((n, b) => n + b.drafts, 0);
+  const kinds: Array<{ id: string; label: string; n: number; icon: React.ReactNode }> = [
+    { id: "scripts", label: "Scripts", n: scripts.length, icon: <ScrollText className="size-4" /> },
+    { id: "agent-results", label: "Agent results", n: inbox.agentResults.length, icon: <Bot className="size-4" /> },
+    { id: "chat-drafts", label: "AI chat drafts", n: inbox.chatDrafts.length, icon: <MessageSquare className="size-4" /> },
+    { id: "brand", label: "Brand Knowledge", n: brandDrafts, icon: <BookOpen className="size-4" /> },
+    { id: "experiments", label: "Experiments", n: inbox.experiments.length, icon: <FlaskConical className="size-4" /> },
+    { id: "lifecycle", label: "Edits and publishing", n: other.length, icon: <GitCompare className="size-4" /> },
+  ];
+  const total = kinds.reduce((n, k) => n + k.n, 0);
 
   return (
     <div className="space-y-4">
@@ -40,9 +51,20 @@ export default async function DecisionsPage({ searchParams }: { searchParams: SP
       {sp.skipped && <Notice tone="warn">Not approved because the script changed or was already decided: {sp.skipped}. Review them again below.</Notice>}
       {sp.decided === "approved" && <Notice tone="good">Script approved. It is now in your recording queue.</Notice>}
       {sp.decided === "changes_requested" && <Notice tone="info">Revision requested. The item went back to the writer.</Notice>}
+      {sp.decided && !["approved", "changes_requested"].includes(sp.decided) && <Notice tone="good">{sp.decided}</Notice>}
       {!isOwner && <Notice tone="info">Only the owner can approve. You can read everything here.</Notice>}
 
+      <nav aria-label="Decisions by kind" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        {kinds.map((k) => (
+          <a key={k.id} href={`#${k.id}`} className={cx("rounded-xl border p-3 transition-colors hover:border-accent/60", k.n ? "border-accent/40 bg-accent/5" : "border-line bg-card")}>
+            <span className="flex items-center gap-1.5 text-xs text-muted">{k.icon}{k.label}</span>
+            <span className={cx("mt-1 block text-2xl font-semibold tabular-nums", k.n ? "text-ink" : "text-faint")}>{k.n}</span>
+          </a>
+        ))}
+      </nav>
+
       <Card>
+        <div id="scripts" />
         <CardHeader title={<span className="flex items-center gap-2"><ScrollText className="size-4" /> Scripts to approve</span>}
           subtitle="Each approval is tied to the exact version shown. If the script changes afterwards, it needs approving again."
           action={isOwner && scripts.length > 1 ? (
@@ -58,9 +80,70 @@ export default async function DecisionsPage({ searchParams }: { searchParams: SP
         )}
       </Card>
 
-      {other.length > 0 && (
-        <Card>
-          <CardHeader title="Other decisions waiting" subtitle="These steps need you, but their approval screens are not built yet. Nothing here can be approved by accident." />
+      <Card>
+        <div id="agent-results" />
+        <CardHeader title={<span className="flex items-center gap-2"><Bot className="size-4" /> Agent results</span>}
+          subtitle="Work the AI team finished for you. Nothing is used until you accept it." />
+        {inbox.agentResults.length === 0 ? <p className="mt-2 text-sm text-muted">No agent results waiting. Ask for a draft in the <Link className="underline" href="/agents">AI War Room</Link>.</p> : isOwner ? (
+          <ul className="mt-3 space-y-3">{inbox.agentResults.map((t) => <AgentResult key={t.id} t={t} back="/decisions#agent-results" />)}</ul>
+        ) : <p className="mt-2 text-sm text-muted">{inbox.agentResults.length} waiting for the owner.</p>}
+      </Card>
+
+      <Card>
+        <div id="chat-drafts" />
+        <CardHeader title={<span className="flex items-center gap-2"><MessageSquare className="size-4" /> Drafts from your AI chats</span>}
+          subtitle="Your connected Claude or ChatGPT chats sent these through the connector. Nothing is sent or saved until you accept it." />
+        {inbox.chatDrafts.length === 0 ? <p className="mt-2 text-sm text-muted">No drafts from your AI chats.</p> : isOwner ? (
+          <div className="mt-3"><ChatDrafts drafts={inbox.chatDrafts} back="/decisions" title={false} bare /></div>
+        ) : <p className="mt-2 text-sm text-muted">{inbox.chatDrafts.length} waiting for the owner.</p>}
+      </Card>
+
+      <Card>
+        <div id="brand" />
+        <CardHeader title={<span className="flex items-center gap-2"><BookOpen className="size-4" /> Brand Knowledge to review</span>}
+          subtitle="Imported or written entries stay private until you decide who can read them. Review a whole import at once on the permission matrix." />
+        {inbox.brand.length === 0 ? <p className="mt-2 text-sm text-muted">Every Brand Knowledge entry has been decided.</p> : (
+          <ul className="mt-2 divide-y divide-line">
+            {inbox.brand.map((b) => (
+              <li key={b.source} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                <div className="min-w-0">
+                  <Link href={`/brand?view=permissions&source=${encodeURIComponent(b.source)}`} className="text-sm font-medium text-ink hover:underline">{b.source}</Link>
+                  <p className="text-xs text-muted">
+                    {b.drafts} of {b.total} entries waiting{b.recommended ? ` · ${b.recommended} with recommended access` : ""}{b.flagged ? ` · ${b.flagged} marked private in the source` : ""} · since {fmtDate(b.since, true)}
+                  </p>
+                </div>
+                <Link href={`/brand?view=permissions&source=${encodeURIComponent(b.source)}`} className={buttonCls("secondary")}>Review permissions</Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card>
+        <div id="experiments" />
+        <CardHeader title={<span className="flex items-center gap-2"><FlaskConical className="size-4" /> Trial experiments to decide</span>}
+          subtitle="Experiments whose comparison window has closed. Graduating a winner to your followers always needs your approval." />
+        {inbox.experiments.length === 0 ? <p className="mt-2 text-sm text-muted">No experiment is waiting for a decision.</p> : (
+          <ul className="mt-2 divide-y divide-line">
+            {inbox.experiments.map((e) => (
+              <li key={e.code} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                <div className="min-w-0">
+                  <p className="font-mono text-2xs text-faint">{e.code} · {e.contentCode}</p>
+                  <Link href="/trials" className="text-sm font-medium text-ink hover:underline">{e.title}</Link>
+                  <p className="text-xs text-muted">Tested {e.variable} across {e.variations} variant{e.variations === 1 ? "" : "s"}{e.recommendation ? ` · Recommendation: ${e.recommendation}` : " · No recommendation yet"}</p>
+                </div>
+                <Badge tone="accent">Analysing</Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card>
+        <div id="lifecycle" />
+        <CardHeader title={<span className="flex items-center gap-2"><GitCompare className="size-4" /> Edits and publishing</span>}
+          subtitle="Lifecycle steps that need you. Edits are approved on the item's Editing card; trial variants and publication arrive with their milestones. Nothing here can be approved by accident." />
+        {other.length === 0 ? <p className="mt-2 text-sm text-muted">No edit, trial or publication decision is waiting.</p> : (
           <ul className="mt-2 divide-y divide-line">
             {other.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
@@ -73,8 +156,8 @@ export default async function DecisionsPage({ searchParams }: { searchParams: SP
               </li>
             ))}
           </ul>
-        </Card>
-      )}
+        )}
+      </Card>
 
       {f.blocked.length > 0 && (
         <Card>

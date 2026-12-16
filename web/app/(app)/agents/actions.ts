@@ -14,7 +14,7 @@ import { decideProposal } from "../../../../src/mcp/tools";
 const isRedirect = (e: unknown) => String((e as { digest?: string })?.digest ?? "").startsWith("NEXT_REDIRECT");
 const backOf = (f: FormData) => {
   const b = String(f.get("back") ?? "/agents");
-  return b.startsWith("/agents") || b.startsWith("/production/") ? b : "/agents";
+  return b.startsWith("/agents") || b.startsWith("/production/") || b.startsWith("/decisions") ? b : "/agents";
 };
 const withParam = (back: string, k: string, v: string) => {
   const [path, hash] = back.split("#");
@@ -94,6 +94,23 @@ export async function requestScriptDraft(f: FormData): Promise<void> {
   done(back, "created", t.task_code);
 }
 
+/** Hakim asks the Chief Creative Director for one structured creative assignment. The brief comes back for his decision. */
+export async function requestCreativeBrief(f: FormData): Promise<void> {
+  const user = await requireUser("admin");
+  const back = backOf(f);
+  const priority = String(f.get("priority") ?? "p2");
+  const t = await run(back, async (c) => {
+    const r = await createTask(c, user.id, {
+      kind: "creative_brief",
+      args: { request: String(f.get("request") ?? "").slice(0, 4000) },
+      priority: (["p0", "p1", "p2", "p3"].includes(priority) ? priority : "p2") as "p0" | "p1" | "p2" | "p3",
+    });
+    await nudgeWorker(c);
+    return r;
+  });
+  done(back, "created", t.task_code);
+}
+
 export async function cancelAgentTask(f: FormData): Promise<void> {
   const user = await requireUser("admin");
   const back = backOf(f);
@@ -115,6 +132,7 @@ export async function decideAgentResult(f: FormData): Promise<void> {
   const note = await run(back, (c) => decideTask(c, user, String(f.get("id") ?? ""), decision, String(f.get("sha") ?? "")));
   revalidatePath("/production");
   revalidatePath("/scripts");
+  revalidatePath("/decisions");
   done(back, "decided", note);
 }
 
@@ -158,12 +176,14 @@ export async function decideChatDraft(f: FormData): Promise<void> {
   const user = await requireUser("owner");
   const id = String(f.get("id") ?? "");
   const approve = f.get("answer") === "approve";
-  const note = await run("/agents", async (c) => {
+  const back = backOf(f);
+  const note = await run(back, async (c) => {
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw Object.assign(new Error("Draft not found"), { code: "P0001" });
     const n = await decideProposal(c, user, id, approve);
     if (approve) await nudgeWorker(c);
     return n;
   });
   revalidatePath("/agents");
-  redirect(`/agents?decided=${encodeURIComponent(note)}#chat-drafts`);
+  revalidatePath("/decisions");
+  redirect(`${withParam(back, "decided", note)}#chat-drafts`);
 }
