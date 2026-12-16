@@ -113,6 +113,25 @@ jobs:
           SELECT context->>'job' AS job, created_at, message, left(coalesce(context->>'errors', context->>'error'), 600) AS errors
           FROM system_logs WHERE service='worker' AND (context->>'outcome'='partial' OR message='job failed')
           ORDER BY created_at DESC LIMIT 6;
+          \echo '== brand knowledge by source (current versions)'
+          SELECT source_doc, count(*) AS entries, count(*) FILTER (WHERE status='approved') AS approved,
+                 count(*) FILTER (WHERE visibility='owner_only') AS private, count(*) FILTER (WHERE visibility='all_agents') AS all_agents,
+                 count(*) FILTER (WHERE recommendation_status='recommended') AS recommended, max(approved_at) AS last_approved
+          FROM brand_memory_entries WHERE is_current GROUP BY 1 ORDER BY max(created_at) DESC LIMIT 8;
+          \echo '   readable per agent (via agent_brand_knowledge), by source'
+          SELECT a.slug, k.source_doc, count(*) AS entries
+          FROM unnest(ARRAY['creative_director','editorial_director','intelligence_director','publishing_agent','ai_chats']) AS a(slug)
+          CROSS JOIN LATERAL agent_brand_knowledge(a.slug) k GROUP BY 1,2 ORDER BY 2,1;
+          \echo '   approved entries that differ from the recommendation'
+          SELECT source_doc, title, recommended_agents, visibility, allowed_agent_slugs FROM brand_memory_entries
+          WHERE is_current AND status='approved' AND recommendation_status='recommended'
+            AND NOT (visibility='restricted_roles' AND allowed_agent_slugs @> recommended_agents AND recommended_agents @> allowed_agent_slugs)
+          ORDER BY approved_at DESC LIMIT 20;
+          \echo '   recent brand audit'
+          SELECT action, count(*) AS rows, max(created_at) AS latest,
+                 (array_agg(detail->>'applied' ORDER BY created_at DESC))[1] AS last_applied,
+                 (array_agg(detail->>'overrides' ORDER BY created_at DESC))[1] AS last_overrides
+          FROM audit_log WHERE action IN ('brand_permissions_applied','brand_entry_imported') AND created_at > now() - interval '2 days' GROUP BY 1;
           \echo '== backups'
           SQL
           ssh prod "ls -la /opt/saif/backups | tail -5" | tee -a status.txt
