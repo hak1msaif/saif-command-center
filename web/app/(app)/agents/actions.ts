@@ -94,6 +94,23 @@ export async function requestScriptDraft(f: FormData): Promise<void> {
   done(back, "created", t.task_code);
 }
 
+/** Hakim asks the Chief Creative Director for one structured creative assignment. The brief comes back for his decision. */
+export async function requestCreativeBrief(f: FormData): Promise<void> {
+  const user = await requireUser("admin");
+  const back = backOf(f);
+  const priority = String(f.get("priority") ?? "p2");
+  const t = await run(back, async (c) => {
+    const r = await createTask(c, user.id, {
+      kind: "creative_brief",
+      args: { request: String(f.get("request") ?? "").slice(0, 4000) },
+      priority: (["p0", "p1", "p2", "p3"].includes(priority) ? priority : "p2") as "p0" | "p1" | "p2" | "p3",
+    });
+    await nudgeWorker(c);
+    return r;
+  });
+  done(back, "created", t.task_code);
+}
+
 export async function cancelAgentTask(f: FormData): Promise<void> {
   const user = await requireUser("admin");
   const back = backOf(f);

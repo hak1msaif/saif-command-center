@@ -10,9 +10,9 @@ import { MODEL_PRICES } from "../../../../src/agents/provider";
 import { DEFAULT_INSTRUCTIONS } from "../../../../src/agents/handlers";
 import { pendingProposals } from "../../../../src/mcp/tools";
 import { db } from "../../../lib/db";
-import { approveVersion, cancelAgentTask, decideAgentResult, decideChatDraft, requestScriptDraft, retryAgentTask, saveAgentVersion, toggleAgent } from "./actions";
+import { approveVersion, cancelAgentTask, decideAgentResult, decideChatDraft, requestCreativeBrief, requestScriptDraft, retryAgentTask, saveAgentVersion, toggleAgent } from "./actions";
 import { Conversations } from "./Conversations";
-import { ChatDrafts, DraftView } from "../../../components/decisions";
+import { BriefView, ChatDrafts, DraftView } from "../../../components/decisions";
 
 export const metadata = { title: "AI War Room" };
 type SP = Promise<Record<string, string | undefined>>;
@@ -41,6 +41,7 @@ export default async function AgentsPage({ searchParams }: { searchParams: SP })
   const chatDrafts = isOwner ? await pendingProposals(db()) : [];
   const canAssign = isOwner || user?.role === "admin";
   const editorial = overview.agents.find((a) => a.slug === "editorial_director");
+  const creative = overview.agents.find((a) => a.slug === "creative_director");
   const back = `/agents${view === "done" ? "?view=done" : ""}`;
 
   return (
@@ -63,6 +64,21 @@ export default async function AgentsPage({ searchParams }: { searchParams: SP })
 
       <Conversations initial={threads} initialStamp={stamp} isOwner={isOwner} active={sp.thread}
         agents={overview.agents.filter((a) => ORG.includes(a.slug)).map((a) => ({ slug: a.slug, name: a.name, on: agentState(a)[0] === "On" }))} />
+
+      {canAssign && creative && (
+        <Card>
+          <CardHeader title="Ask for a creative assignment" subtitle="The Chief Creative Director writes one complete brief (objective, audience, message, evidence, hook, visuals, experiment, metrics, deadline) from your request, the last 30 days of analytics and the brand knowledge you approved for it. If you accept it, the content item is created and the Editorial Director is asked for a script." />
+          <form action={requestCreativeBrief} className="grid gap-2 md:grid-cols-[1fr_10rem]">
+            <input type="hidden" name="back" value={back} />
+            <Field label="What should the assignment be about?"><textarea name="request" rows={2} required minLength={5} maxLength={4000} placeholder="A Trial Reel test on the first-sale story; or: what should I film this week for followers?" className={areaCls} /></Field>
+            <Field label="Priority"><select name="priority" defaultValue="p2" className={inputCls}><option value="p1">High</option><option value="p2">Normal</option><option value="p3">Low</option></select></Field>
+            <div className="md:col-span-2 flex flex-wrap items-center gap-2">
+              <button className={buttonCls("primary")}>Ask the Chief</button>
+              <span className="text-2xs text-faint">{agentState(creative)[0] === "On" ? "One request, one brief. Nothing repeats on its own." : `The agent is not running yet (${agentState(creative)[0].toLowerCase()}); the task will wait and say why.`}</span>
+            </div>
+          </form>
+        </Card>
+      )}
 
       {canAssign && editorial && (
         <Card>
@@ -178,6 +194,16 @@ function TaskCard({ t, isOwner, canAct, back }: { t: TaskRow; isOwner: boolean; 
         )}
       </div>
       {t.output && t.kind === "script_draft" && <DraftView d={t.output} open={t.status === "awaiting_approval"} />}
+      {t.output && t.kind === "creative_brief" && <BriefView b={t.output} open={t.status === "awaiting_approval"} />}
+      {t.status === "awaiting_approval" && t.kind === "creative_brief" && (
+        isOwner ? (
+          <form action={decideAgentResult} className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2 text-xs">
+            <input type="hidden" name="id" value={t.id} /><input type="hidden" name="sha" value={t.outputSha ?? ""} /><input type="hidden" name="back" value={back} />
+            <button name="decision" value="accept" className={buttonCls("primary")}><Check className="size-4" /> Accept: create the content and request the script</button>
+            <button name="decision" value="discard" className={buttonCls("secondary")}><X className="size-3.5" /> Discard</button>
+          </form>
+        ) : <p className="mt-2 text-2xs text-faint">Waiting for the owner's decision.</p>
+      )}
       {t.status === "awaiting_approval" && t.kind === "script_draft" && (
         isOwner ? (
           <form action={decideAgentResult} className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2 text-xs">

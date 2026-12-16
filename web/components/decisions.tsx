@@ -5,6 +5,7 @@ import { fmtDate } from "../lib/format";
 import { clientApp } from "../../src/mcp/oauth";
 import type { ChatDraft } from "../lib/data/decisions";
 import type { TaskRow } from "../lib/data/agents";
+import { BRIEF_LABELS } from "../../src/agents/brief";
 import { decideAgentResult, decideChatDraft } from "../app/(app)/agents/actions";
 
 const AGENT_NAME: Record<string, string> = { all: "everyone", creative_director: "the Chief Creative Director", editorial_director: "the Editorial Director", intelligence_director: "the Chief Intelligence Officer" };
@@ -16,18 +17,18 @@ export function ChatDrafts({ drafts, back, title = true, bare = false }: { draft
       {drafts.map((d) => (
         <li key={d.id} className="rounded-lg border border-line p-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="accent">{d.kind === "war_room_message" ? `Message to ${AGENT_NAME[d.payload.to] ?? d.payload.to}` : `Script draft for ${d.payload.code}`}</Badge>
+            <Badge tone="accent">{d.kind === "war_room_message" ? `Message to ${AGENT_NAME[d.payload.to] ?? d.payload.to}` : d.kind === "creative_assignment" ? "Creative assignment" : `Script draft for ${d.payload.code}`}</Badge>
             <span className="text-faint">from {clientApp(d.redirectUris)} · {fmtDate(d.createdAt, true)}</span>
           </div>
           {d.kind === "script_draft" && <div className="mt-2 font-medium text-ink">{d.payload.title}</div>}
-          <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-sidebar p-2 font-sans text-ink">{d.payload.body}</pre>
+          {d.kind === "creative_assignment" ? <BriefView b={d.payload} open /> : <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-sidebar p-2 font-sans text-ink">{d.payload.body}</pre>}
           {d.kind === "script_draft" && d.payload.hooks?.length > 0 && (
             <ul className="mt-2 list-disc pl-4 text-muted">{(d.payload.hooks as string[]).map((h, i) => <li key={i}>{h}</li>)}</ul>
           )}
-          {d.payload.notes && <p className="mt-2 text-muted">Notes: {d.payload.notes}</p>}
+          {d.kind !== "creative_assignment" && d.payload.notes && <p className="mt-2 text-muted">Notes: {d.payload.notes}</p>}
           <form action={decideChatDraft} className="mt-3 flex gap-2">
             <input type="hidden" name="id" value={d.id} /><input type="hidden" name="back" value={back} />
-            <button name="answer" value="approve" className={buttonCls("primary")}><Check className="size-3.5" />{d.kind === "war_room_message" ? "Send it" : "Save as a new script version"}</button>
+            <button name="answer" value="approve" className={buttonCls("primary")}><Check className="size-3.5" />{d.kind === "war_room_message" ? "Send it" : d.kind === "creative_assignment" ? "Accept: create the content and request the script" : "Save as a new script version"}</button>
             <button name="answer" value="reject" className={buttonCls("secondary")}><X className="size-3.5" />Reject</button>
           </form>
         </li>
@@ -75,13 +76,35 @@ export function AgentResult({ t, back }: { t: TaskRow; back: string }) {
       <p className="mt-0.5 text-2xs text-faint">
         {t.agent} · {t.contentCode ? <Link href={`/production/${t.contentCode}`} className="underline hover:text-ink">{t.contentCode}</Link> : "no content"} · finished {t.finishedAt ? fmtDate(t.finishedAt, true) : "recently"}
       </p>
-      {t.output && <DraftView d={t.output} open={false} />}
+      {t.output && (t.kind === "creative_brief" ? <BriefView b={t.output} open={false} /> : <DraftView d={t.output} open={false} />)}
       <form action={decideAgentResult} className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2">
         <input type="hidden" name="id" value={t.id} /><input type="hidden" name="sha" value={t.outputSha ?? ""} /><input type="hidden" name="back" value={back} />
-        <button name="decision" value="accept" className={buttonCls("primary")}><Check className="size-4" /> Use as a new script version</button>
+        <button name="decision" value="accept" className={buttonCls("primary")}><Check className="size-4" /> {t.kind === "creative_brief" ? "Accept: create the content and request the script" : "Use as a new script version"}</button>
         <button name="decision" value="discard" className={buttonCls("secondary")}><X className="size-3.5" /> Discard</button>
-        <span className="text-2xs text-faint">The script still needs your normal approval before recording.</span>
+        <span className="text-2xs text-faint">{t.kind === "creative_brief" ? "Creates the content item with this brief and queues the Editorial Director's script draft. The script still needs your approval." : "The script still needs your normal approval before recording."}</span>
       </form>
     </li>
+  );
+}
+
+/** A structured creative assignment: every field the directive lists, in its order. */
+export function BriefView({ b, open }: { b: Record<string, unknown>; open: boolean }) {
+  const v = (x: unknown) => (Array.isArray(x) ? x.join(", ") : x == null ? "" : String(x));
+  return (
+    <details className="mt-2" open={open}>
+      <summary className="cursor-pointer text-xs text-muted hover:text-ink">Brief: {v(b.working_title)}</summary>
+      <div className="mt-2 space-y-2 rounded-lg bg-black/30 p-3 text-xs">
+        {b.notes_for_owner ? <Notice tone="warn">{v(b.notes_for_owner)}</Notice> : null}
+        <dl className="grid gap-2 sm:grid-cols-2">
+          {BRIEF_LABELS.map(([k, label]) => (
+            <div key={k} className={k === "evidence" || k === "experiment_design" ? "sm:col-span-2" : undefined}>
+              <dt className="text-faint">{label}</dt>
+              <dd className={v(b[k]) ? "whitespace-pre-wrap text-ink" : "text-faint"}>{v(b[k]) || "Not given"}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="text-2xs text-faint">Content ID is assigned when you accept. Assigned agent: the Editorial Director. Approval: yours here, then your normal script approval.</p>
+      </div>
+    </details>
   );
 }
