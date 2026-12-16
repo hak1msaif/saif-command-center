@@ -2,15 +2,17 @@ import "server-only";
 import { db } from "../db";
 import { agentTasks, type TaskRow } from "./agents";
 import { pendingProposals } from "../../../src/mcp/tools";
+import { experimentEvidence, type Evidence } from "../../../src/trials/decisions";
 
 export type ChatDraft = Awaited<ReturnType<typeof pendingProposals>>[number];
 export interface BrandPending { source: string; drafts: number; total: number; flagged: number; recommended: number; since: Date }
-export interface ExperimentPending { code: string; title: string; contentCode: string; variable: string; recommendation: string | null; variations: number; since: Date }
+export interface ExperimentPending { id: string; code: string; title: string; contentCode: string; variable: string; hypothesis: string | null; since: Date; evidence: Evidence }
 
 /** Everything waiting on the owner that is decided outside the script and lifecycle gates: agent results, drafts from
- *  the connected AI chats, Brand Knowledge imports and Trial experiments whose window closed. Read-only. */
-export async function decisionInbox(): Promise<{ agentResults: TaskRow[]; chatDrafts: ChatDraft[]; brand: BrandPending[]; experiments: ExperimentPending[] }> {
-  const [tasks, chatDrafts, brand, experiments] = await Promise.all([
+ *  the connected AI chats, Brand Knowledge imports, Trial experiments with enough evidence to decide (every variant
+ *  observed at least 24 hours after publishing) and new Reels to classify. Read-only. */
+export async function decisionInbox(): Promise<{ agentResults: TaskRow[]; chatDrafts: ChatDraft[]; brand: BrandPending[]; experiments: ExperimentPending[]; reelsToClassify: number }> {
+  const [tasks, chatDrafts, brand, experiments, reels] = await Promise.all([
     agentTasks("open"),
     pendingProposals(db()),
     db().query(
@@ -21,15 +23,25 @@ export async function decisionInbox(): Promise<{ agentResults: TaskRow[]; chatDr
        FROM brand_memory_entries WHERE is_current AND status <> 'retired'
        GROUP BY 1 HAVING count(*) FILTER (WHERE status = 'draft') > 0 ORDER BY min(created_at) FILTER (WHERE status = 'draft')`),
     db().query(
-      `SELECT e.experiment_code AS code, mc.working_title AS title, mc.master_code AS "contentCode", e.tested_variable AS variable,
-              e.director_recommendation AS recommendation, (SELECT count(*)::int FROM trial_variations v WHERE v.experiment_id = e.id) AS variations, e.updated_at AS since
+      `SELECT e.id, e.experiment_code AS code, mc.working_title AS title, mc.master_code AS "contentCode", e.tested_variable AS variable,
+              e.hypothesis, e.created_at AS since
        FROM trial_experiments e JOIN master_contents mc ON mc.id = e.master_content_id
-       WHERE e.status = 'analysing' ORDER BY e.updated_at LIMIT 50`),
+       WHERE e.status IN ('running', 'analysing') ORDER BY e.created_at LIMIT 50`),
+    db().query(
+      `SELECT count(*)::int AS n FROM publications p JOIN social_accounts a ON a.id = p.social_account_id
+       WHERE a.is_owned AND p.platform = 'instagram' AND p.media_kind = 'reel' AND NOT p.is_trial_reel AND p.profile_grid_visible IS NULL
+         AND p.deleted_on_platform_at IS NULL`),
   ]);
+  const ready: ExperimentPending[] = [];
+  for (const e of experiments.rows) {
+    const evidence = await experimentEvidence(db(), { id: e.id });
+    if (evidence?.ready) ready.push({ ...e, evidence });
+  }
   return {
     agentResults: tasks.filter((t) => t.status === "awaiting_approval"),
     chatDrafts,
     brand: brand.rows,
-    experiments: experiments.rows,
+    experiments: ready,
+    reelsToClassify: reels.rows[0].n,
   };
 }

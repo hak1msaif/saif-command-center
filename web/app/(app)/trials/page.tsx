@@ -1,7 +1,9 @@
 import Link from "next/link";
-import { ExternalLink, FlaskConical, LayoutGrid } from "lucide-react";
+import { ExternalLink, FlaskConical, LayoutGrid, Rocket, Tags, Target } from "lucide-react";
 import { getCtx, ctxQuery } from "../../../lib/context";
-import { AGE_BUCKETS, experiments, recommend, trialClassification, trialRows } from "../../../lib/data/trials";
+import { AGE_BUCKETS, breakoutRadar, experimentEvidence, experiments, productionProgress, recommend, trialClassification, trialRows, unclassifiedReels } from "../../../lib/data/trials";
+import { BreakoutList, TargetsPanel } from "../../../components/analytics-depth";
+import { ExperimentDecision, ReelClassifier } from "../../../components/experiments";
 import { currentUser } from "../../../lib/session";
 import { fmtAge, fmtDate, fmtDuration, fmtInt, fmtNum, fmtPct } from "../../../lib/format";
 import { Badge, ButtonLink, Card, CardHeader, EmptyState, Notice, PageHeader, Segmented, buttonCls } from "../../../components/ui";
@@ -19,8 +21,12 @@ const ERR: Record<string, string> = { invalid: "Choose at least one Trial Reel, 
 export default async function TrialsPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
   const ctx = await getCtx(sp);
-  const [cls, rows, exps, user] = await Promise.all([trialClassification(), trialRows({ start: ctx.start, end: ctx.end }), experiments(), currentUser()]);
+  const [cls, rows, exps, user, progress, radar, unclassified] = await Promise.all([
+    trialClassification(), trialRows({ start: ctx.start, end: ctx.end }), experiments(), currentUser(), productionProgress(), breakoutRadar(72), unclassifiedReels(60),
+  ]);
+  const evidence = new Map(await Promise.all(exps.filter((e) => ["running", "analysing"].includes(e.status)).map(async (e) => [e.id, await experimentEvidence(e.id)] as const)));
   const canEdit = user && (user.role === "owner" || user.role === "admin");
+  const isOwner = user?.role === "owner";
   const sort = one(sp.sort) ?? "index";
   const bucket = one(sp.bucket) ?? "all";
   const limit = Math.min(500, Number(one(sp.n)) || 50);
@@ -49,6 +55,9 @@ export default async function TrialsPage({ searchParams }: { searchParams: SP })
       <PageHeader title="Trial Reel Laboratory" subtitle={`${fmtInt(rows.length)} Trial Reels published ${ctx.label.toLowerCase()}`}
         actions={<ButtonLink href={`/content${ctxQuery(ctx, { kind: "trial", view: "grid" })}`}><LayoutGrid className="size-3.5" /> Thumbnail gallery</ButtonLink>} />
 
+      {one(sp.decided) && <Notice tone="good">{one(sp.decided)}</Notice>}
+      {one(sp.error) && !ERR[one(sp.error)!] && <Notice tone="warn">{one(sp.error)}</Notice>}
+
       <Card>
         <CardHeader title="Where the Trial Reel designation comes from" info="Instagram's API does not expose a Trial Reel flag. The designation is a recorded owner confirmation applied to Reels that Instagram reports as hidden from the profile grid." />
         <div className="grid grid-cols-1 gap-4 text-xs leading-relaxed text-muted lg:grid-cols-3">
@@ -65,7 +74,7 @@ export default async function TrialsPage({ searchParams }: { searchParams: SP })
             <ul className="mt-1 space-y-0.5">
               <li>Trial Reels span {fmtDate(cls.firstTrial)} → {fmtDate(cls.lastTrial)}.</li>
               <li>{cls.hiddenNotTrial ? `${fmtInt(cls.hiddenNotTrial)} grid-hidden Reels are not tagged (needs review).` : "Every grid-hidden Reel is tagged; none left unexplained."}</li>
-              <li>{cls.reelsAfterConfirmation ? <span className="text-warn">{fmtInt(cls.reelsAfterConfirmation)} Reels published after the confirmation are untagged: the live API can&apos;t tell whether they are trials.</span> : "No Reels published since the confirmation are waiting for classification."}</li>
+              <li>{cls.reelsAfterConfirmation ? <span className="text-warn">{fmtInt(cls.reelsAfterConfirmation)} newer Reels aren&apos;t classified yet: the live API can&apos;t tell whether they are trials. <a href="#classify" className="underline">Classify them</a>.</span> : "Every newer Reel has been classified."}</li>
             </ul>
           </div>
         </div>
@@ -89,8 +98,25 @@ export default async function TrialsPage({ searchParams }: { searchParams: SP })
           ]} />
         </Card>
         <Card className="xl:col-span-7">
-          <CardHeader title="Production target" subtitle="Goal: three Trial Reel variants for every new original short-form video" />
-          <TargetPanel exps={exps.length} grouped={exps.reduce((s, e) => s + e.variations.length, 0)} total={rows.length} />
+          <div id="targets" />
+          <CardHeader title={<span className="flex items-center gap-2"><Target className="size-4" /> Output against targets</span>}
+            subtitle={`${exps.length} experiment${exps.length === 1 ? "" : "s"} · ${exps.reduce((n, e) => n + e.variations.length, 0)} Trial Reels grouped into them`} />
+          <TargetsPanel p={progress} />
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <Card className="xl:col-span-7">
+          <div id="breakouts" />
+          <CardHeader title={<span className="flex items-center gap-2"><Rocket className="size-4" /> Breakout radar</span>} subtitle="Every post from the last 72 hours against similar posts at the same age" />
+          <BreakoutList rows={radar} limit={15} />
+        </Card>
+        <Card className="xl:col-span-5">
+          <div id="classify" />
+          <CardHeader title={<span className="flex items-center gap-2"><Tags className="size-4" /> New Reels to classify ({fmtInt(unclassified.total)})</span>}
+            subtitle="Instagram's API doesn't say whether a Reel is a Trial Reel. Tell the Command Center which ones are, so targets, the leaderboard and breakouts compare like with like." />
+          {isOwner ? <ReelClassifier total={unclassified.total} rows={unclassified.rows} back="/trials#classify" />
+            : <p className="mt-2 text-sm text-muted">{unclassified.total ? "The owner classifies new Reels." : "Every Reel is classified."}</p>}
         </Card>
       </div>
 
@@ -165,7 +191,7 @@ export default async function TrialsPage({ searchParams }: { searchParams: SP })
       <section id="experiments-list" className="space-y-3">
         <h2 className="text-sm font-semibold">Experiments</h2>
         {one(sp.created) && <Notice tone="good">Created {one(sp.created)}. Variants keep collecting data; a winner is only suggested once the evidence rule is met.</Notice>}
-        {one(sp.error) && <Notice tone="warn">{ERR[one(sp.error)!] ?? "Couldn't create the experiment."}</Notice>}
+        {one(sp.error) && ERR[one(sp.error)!] && <Notice tone="warn">{ERR[one(sp.error)!]}</Notice>}
         {exps.length === 0 ? (
           <EmptyState icon={<FlaskConical className="size-5" />} title="No experiments yet">
             Historical Trial Reels stay ungrouped until their original can be identified reliably. For new content, select the three variants (and optionally the original) in the leaderboard and create an experiment with its hypothesis and tested variable.
@@ -192,21 +218,12 @@ export default async function TrialsPage({ searchParams }: { searchParams: SP })
                 </table>
               </div>
               <div className="mt-3"><Notice tone={rec.tone}>{rec.verdict}</Notice></div>
+              {isOwner && evidence.get(e.id) && <ExperimentDecision ev={evidence.get(e.id)!} back="/trials#experiments-list" />}
             </Card>
           );
         })}
       </section>
       <p className="text-2xs text-faint">Links keep your filters: <Link href={`/content${q}`} className="underline">Content Library</Link>.</p>
-    </div>
-  );
-}
-
-function TargetPanel({ exps, grouped, total }: { exps: number; grouped: number; total: number }) {
-  return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-      <div><p className="text-xs text-muted">Experiments</p><p className="num text-2xl font-semibold">{fmtInt(exps)}</p><p className="text-2xs text-faint">{exps ? `${(grouped / exps).toFixed(1)} variants each on average (target 3.0)` : "None yet"}</p></div>
-      <div><p className="text-xs text-muted">Grouped Trial Reels</p><p className="num text-2xl font-semibold">{fmtInt(grouped)}</p><p className="text-2xs text-faint">linked to an original or experiment</p></div>
-      <div><p className="text-xs text-muted">Ungrouped (historical)</p><p className="num text-2xl font-semibold">{fmtInt(Math.max(0, total - grouped))}</p><p className="text-2xs text-faint">kept as-is until their parent is identified</p></div>
     </div>
   );
 }

@@ -3,6 +3,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "../../../lib/db";
 import { requireUser } from "../../../lib/session";
+import type { PoolClient } from "pg";
+import { classifyReels, decideExperiment } from "../../../../src/trials/decisions";
 
 const VARIABLES = ["hook", "first_frame", "caption", "duration", "edit", "audio", "thumbnail", "other"];
 
@@ -56,4 +58,56 @@ export async function createExperiment(form: FormData): Promise<void> {
   }
   revalidatePath("/trials");
   redirect(`/trials?created=${code}#experiments`);
+}
+
+// ---------------------------------------------------------------- owner decisions (experiments, Reel classification)
+
+const isRedirect = (e: unknown) => String((e as { digest?: string })?.digest ?? "").startsWith("NEXT_REDIRECT");
+const backOf = (f: FormData) => {
+  const b = String(f.get("back") ?? "/trials");
+  return b.startsWith("/trials") || b.startsWith("/decisions") ? b : "/trials";
+};
+const withParam = (back: string, k: string, v: string) => {
+  const [path, hash] = back.split("#");
+  return `${path}${path!.includes("?") ? "&" : "?"}${k}=${encodeURIComponent(v)}${hash ? `#${hash}` : ""}`;
+};
+
+async function tx<T>(back: string, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  const c = await db().connect();
+  try {
+    await c.query("BEGIN");
+    const out = await fn(c);
+    await c.query("COMMIT");
+    return out;
+  } catch (e) {
+    await c.query("ROLLBACK").catch(() => {});
+    if (isRedirect(e)) throw e;
+    const err = e as { code?: string; message?: string };
+    if (["P0001", "23514", "23505"].includes(err.code ?? "")) redirect(withParam(back, "error", err.message ?? "Not allowed"));
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+const refresh = () => { revalidatePath("/trials"); revalidatePath("/decisions"); revalidatePath("/founder"); };
+
+/** Owner decides an experiment: the winning variant or no winner, bound to the numbers shown (sha). */
+export async function decideExperimentAction(f: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const back = backOf(f);
+  const note = await tx(back, (c) => decideExperiment(c, user, String(f.get("id") ?? ""), String(f.get("choice") ?? ""), String(f.get("sha") ?? ""), String(f.get("note") ?? "")));
+  refresh();
+  redirect(withParam(back, "decided", note));
+}
+
+/** Owner classifies new Instagram Reels as Trial Reels or regular posts. */
+export async function classifyReelsAction(f: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const back = backOf(f);
+  const as = f.get("as") === "trial" ? "trial" : "regular";
+  const n = await tx(back, (c) => classifyReels(c, user, f.getAll("pid").map(String), as));
+  refresh();
+  revalidatePath("/content");
+  redirect(withParam(back, "decided", `Marked ${n} Reel${n === 1 ? "" : "s"} as ${as === "trial" ? "Trial Reels" : "regular posts"}.`));
 }

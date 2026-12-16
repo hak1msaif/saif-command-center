@@ -1,6 +1,8 @@
 import type pg from "pg";
 import { FOLLOWER_METRIC, NORM_BD, PREFER_LIVE, VALID_OBS, latestValueSql, snapshotJoinSql, valueAtSql } from "../metrics/catalog.ts";
 import { AGE_BUCKETS, recommend } from "../metrics/trials.ts";
+import { BREAKOUT_MIN_VIEWS, BREAKOUT_RATIO, MIN_PEERS, breakoutRadar } from "../metrics/breakouts.ts";
+import { productionProgress } from "../metrics/targets.ts";
 
 /**
  * Read-only analytics for AI chats (MCP). Same rules as the dashboard: only valid observations (not rejected, not
@@ -483,5 +485,33 @@ export async function trialReelResults(db: Db, o: { since?: string; limit?: numb
     },
     sort: o.sort ?? "recent", trials: list.slice(0, limit),
     experiments,
+  };
+}
+
+// ---------------------------------------------------------------- get_breakouts / get_production_targets
+
+export async function breakouts(db: Db, o: { hours?: number }) {
+  const hours = clampInt(o.hours, 1, 168, 72);
+  const rows = await breakoutRadar(db, { windowH: hours });
+  return {
+    rule: `Each post published in the last ${hours} hours is compared with similar posts (same platform and type; Trial Reels with Trial Reels) from the 90 days before it, ` +
+      `using their real view counts at about the same age (75-125%). breakout = at least ${BREAKOUT_RATIO}x the median and ${BREAKOUT_MIN_VIEWS} views; above = 1.5x; below = 0.5x or less. ` +
+      `Fewer than ${MIN_PEERS} comparable posts = not_enough_history (nothing is estimated).`,
+    posts: rows.map((r) => ({
+      id: r.id, platform: r.platform, compared_with: r.group, caption: r.caption, permalink: r.permalink, published_at: iso(r.publishedAt),
+      views: r.views, observed_at: iso(r.observedAt), age_hours: round(r.ageH, 1), peers: r.peers, peer_median_views: round(r.peerMedian, 0),
+      ratio_vs_median: round(r.ratio, 2), status: r.status,
+    })),
+  };
+}
+
+export async function productionTargets(db: Db) {
+  const p = await productionProgress(db);
+  return {
+    targets: { ...p.targets, set_by_owner: p.saved },
+    counting: "Published posts the platforms report, by New York calendar day. Instagram Reels count once the owner has classified them as original or Trial Reel; " +
+      "unclassified ones are listed separately. YouTube has no Shorts flag, so videos over 3 minutes count as long-form.",
+    today: p.today, days: p.days, youtube_long_form_last_7_days: p.week.youtubeLong,
+    last_sync: Object.fromEntries(Object.entries(p.lastSync).map(([k, v]) => [k, iso(v)])),
   };
 }

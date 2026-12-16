@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpen, Bot, CheckCheck, FlaskConical, GitCompare, History, MessageSquare, OctagonAlert, ScrollText } from "lucide-react";
+import { BookOpen, Bot, Tags, CheckCheck, FlaskConical, GitCompare, History, MessageSquare, OctagonAlert, ScrollText } from "lucide-react";
 import { recentDecisions, scriptsToReview, founderView, type ScriptReview } from "../../../lib/data/founder";
 import { currentUser } from "../../../lib/session";
 import { fmtDate, fmtDuration } from "../../../lib/format";
@@ -9,6 +9,7 @@ import { PriorityBadge, StateBadge, areaCls, isOverdue } from "../../../componen
 import { approveScripts, decideScript } from "../production/actions";
 import { decisionInbox } from "../../../lib/data/decisions";
 import { AgentResult, ChatDrafts } from "../../../components/decisions";
+import { ExperimentDecision } from "../../../components/experiments";
 
 export const metadata = { title: "Decision Center" };
 type SP = Promise<Record<string, string | undefined>>;
@@ -37,6 +38,7 @@ export default async function DecisionsPage({ searchParams }: { searchParams: SP
     { id: "chat-drafts", label: "AI chat drafts", n: inbox.chatDrafts.length, icon: <MessageSquare className="size-4" /> },
     { id: "brand", label: "Brand Knowledge", n: brandDrafts, icon: <BookOpen className="size-4" /> },
     { id: "experiments", label: "Experiments", n: inbox.experiments.length, icon: <FlaskConical className="size-4" /> },
+    { id: "reels", label: "Reels to classify", n: inbox.reelsToClassify, icon: <Tags className="size-4" /> },
     { id: "lifecycle", label: "Edits and publishing", n: other.length, icon: <GitCompare className="size-4" /> },
   ];
   const total = kinds.reduce((n, k) => n + k.n, 0);
@@ -122,20 +124,31 @@ export default async function DecisionsPage({ searchParams }: { searchParams: SP
       <Card>
         <div id="experiments" />
         <CardHeader title={<span className="flex items-center gap-2"><FlaskConical className="size-4" /> Trial experiments to decide</span>}
-          subtitle="Experiments whose comparison window has closed. Graduating a winner to your followers always needs your approval." />
-        {inbox.experiments.length === 0 ? <p className="mt-2 text-sm text-muted">No experiment is waiting for a decision.</p> : (
+          subtitle="Experiments where every variant has view data from at least 24 hours after publishing. Recording a winner doesn't publish anything." />
+        {inbox.experiments.length === 0 ? <p className="mt-2 text-sm text-muted">No experiment has enough evidence to decide yet.</p> : (
           <ul className="mt-2 divide-y divide-line">
             {inbox.experiments.map((e) => (
-              <li key={e.code} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                <div className="min-w-0">
-                  <p className="font-mono text-2xs text-faint">{e.code} · {e.contentCode}</p>
-                  <Link href="/trials" className="text-sm font-medium text-ink hover:underline">{e.title}</Link>
-                  <p className="text-xs text-muted">Tested {e.variable} across {e.variations} variant{e.variations === 1 ? "" : "s"}{e.recommendation ? ` · Recommendation: ${e.recommendation}` : " · No recommendation yet"}</p>
-                </div>
-                <Badge tone="accent">Analysing</Badge>
+              <li key={e.code} className="py-3">
+                <p className="font-mono text-2xs text-faint">{e.code} · {e.contentCode}</p>
+                <Link href="/trials#experiments-list" className="text-sm font-medium text-ink hover:underline">{e.title}</Link>
+                <p className="text-xs text-muted">Tested {e.variable.replace("_", " ")}{e.hypothesis ? ` · ${e.hypothesis}` : ""}</p>
+                <div className="mt-2"><Notice tone={e.evidence.tone}>{e.evidence.verdict}</Notice></div>
+                {isOwner ? <ExperimentDecision ev={e.evidence} back="/decisions#experiments" /> : null}
               </li>
             ))}
           </ul>
+        )}
+      </Card>
+
+      <Card>
+        <div id="reels" />
+        <CardHeader title={<span className="flex items-center gap-2"><Tags className="size-4" /> New Reels to classify</span>}
+          subtitle="Instagram's API can't tell a Trial Reel from a regular Reel, so new ones wait for you to say which is which." />
+        {inbox.reelsToClassify === 0 ? <p className="mt-2 text-sm text-muted">Every Reel is classified.</p> : (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm">{inbox.reelsToClassify} Reel{inbox.reelsToClassify === 1 ? "" : "s"} waiting</p>
+            <Link href="/trials#classify" className={buttonCls("secondary")}>Classify in Trial Lab</Link>
+          </div>
         )}
       </Card>
 
