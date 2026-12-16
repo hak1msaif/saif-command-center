@@ -24,7 +24,7 @@ export function rateLimited(grantId: string, now = Date.now()): boolean {
 
 const SERVER_INSTRUCTIONS = `This is Hakim Saif's SAIF Media Command Center. You can read production content (scripts, briefs, status),
 brand knowledge Hakim approved for AI chats, AI War Room conversations, and analytics for his own Instagram, TikTok and YouTube accounts
-(platform totals, individual video performance, audience, follower growth, Trial Reel results, breakouts and production targets). You cannot publish, approve, or change
+(platform totals, individual video performance, audience, follower growth, Trial Reel results, breakouts, production targets and tracked competitors). You cannot publish, approve, or change
 anything directly: propose_* tools create drafts that wait for Hakim's approval in the War Room. Don't invent facts about Hakim; use brand
 knowledge. Analytics rules: quote numbers with the date they were observed; a null means the platform doesn't provide that number (never
 treat it as 0); compare videos at a similar age; combined follower counts are not unique people.`;
@@ -162,6 +162,16 @@ export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpS
     inputSchema: z.object({}),
     annotations: read,
   }, run("get_production_targets", "saif:read", () => A.productionTargets(db)));
+
+  server.registerTool("get_competitors", {
+    title: "Competitors",
+    description: "The competitor accounts Hakim tracks (Instagram and YouTube): followers and their 7- and 30-day change, posts in the last 30 days with median views and likes, and their best recent posts with counts and when they were read.",
+    inputSchema: z.object({
+      days: z.number().int().min(1).max(90).optional().describe("Window for best posts, in days (default 30)"),
+      limit: z.number().int().min(1).max(50).optional(),
+    }),
+    annotations: read,
+  }, run("get_competitors", "saif:read", (a) => A.competitorsOverview(db, a)));
 
   if (who.scopes.includes("saif:propose")) {
     const draft = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;

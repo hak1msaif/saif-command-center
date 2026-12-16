@@ -7,6 +7,7 @@
  *              daily catalog: every post (thumbnail URL refresh + like/comment counts), ~1 call per 50 posts
  *   tiktok     every 6 h (once signed in)
  *   youtube    every 6 h (once signed in); daily Analytics for newest 10 over 28 days
+ *   competitors daily: public numbers of the accounts Hakim chose (Instagram Business Discovery, YouTube Data API)
  *   studio     outbox every 2 min, polling fallback every 15 min; only when STUDIO_BASE_URL + STUDIO_OUTBOUND_SECRET are set
  *   agents     own loop every 5 s while tasks are queued, one lane per provider so Claude, ChatGPT and Grok answer in parallel
  *              (src/agents/runner.ts); results wait for the owner, nothing is published
@@ -20,6 +21,7 @@ import { syncTikTok } from "../src/connectors/tiktokSync.ts";
 import { freshAccessToken } from "../src/connectors/tokens.ts";
 import { YouTubeClient, refreshGoogleToken } from "../src/connectors/youtube.ts";
 import { syncYouTube } from "../src/connectors/youtubeSync.ts";
+import { syncCompetitors } from "../src/competitors/tracking.ts";
 import { loadKey } from "../src/security/crypto.ts";
 import { detectDataQuality } from "../src/quality/detect.ts";
 import { cacheThumbnails } from "../src/media/thumbnails.ts";
@@ -84,6 +86,23 @@ const youtube = (videoLimit: number, analyticsLimit: number) => async (db: pg.Po
   return ids.length ? out : "not connected";
 };
 
+/** Competitors Hakim added: Instagram through Business Discovery on the owner's token, YouTube with the owner's Google token. */
+const competitors = async (db: pg.PoolClient, now: Date) => {
+  const n = (await db.query("SELECT count(*)::int AS n FROM competitor_profiles WHERE is_active")).rows[0].n as number;
+  if (!n) return "not connected";
+  const ig = env.INSTAGRAM_ACCESS_TOKEN ? new InstagramClient({
+    token: env.INSTAGRAM_ACCESS_TOKEN, igUserId: env.INSTAGRAM_USER_ID || "17841404198468552",
+    appId: env.META_APP_ID || undefined, appSecret: env.META_APP_SECRET || undefined,
+  }) : null;
+  const ytId = (await connected(db, "youtube_data"))[0];
+  let yt: YouTubeClient | null = null;
+  if (ytId) {
+    const cfg = { clientId: env.GOOGLE_OAUTH_CLIENT_ID ?? "", clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/google/callback` };
+    yt = new YouTubeClient((await freshAccessToken(db, ytId, key(), keyId, (rt) => refreshGoogleToken(cfg, rt), now)).accessToken);
+  }
+  return syncCompetitors(db, { ig, yt, now, mediaLimit: 25 });
+};
+
 /** Item-level failures inside a job result (IG insight failures, YouTube analytics failures, account totals errors, …). */
 export function failuresOf(x: unknown, acc: string[] = []): string[] {
   if (Array.isArray(x)) { for (const v of x) failuresOf(v, acc); return acc; }
@@ -117,6 +136,8 @@ const JOBS: Job[] = [
   { name: "tiktok:catalog", everyMin: 24 * 60, lockId: 7202, provider: "tiktok_display", run: tiktok(5000) },
   // Every upload + daily Analytics for every video, incremental (final days already stored are not re-fetched).
   { name: "youtube", everyMin: 6 * 60, lockId: 7301, provider: "youtube_data", run: youtube(1000, 1000) },
+  // Public numbers of the competitors Hakim chose; skipped while none are added.
+  { name: "competitors", everyMin: 24 * 60, lockId: 7801, run: competitors },
   // Stored thumbnail copies (platform CDN links expire). Newest first, up to 300 per run.
   { name: "thumbnails", everyMin: 60, lockId: 7501, run: (db, now) => cacheThumbnails(db, { now, limit: 1000 }) },
   // Data-quality checks (counter decreases, stale/never-synced integrations, missing thumbnails). Writes issues only.

@@ -16,6 +16,7 @@ export const NAV: NavGroup[] = [
     { href: "/analytics/youtube", label: "YouTube", icon: "youtube" },
     { href: "/audience", label: "Audience Intelligence", icon: "users" },
     { href: "/growth", label: "Growth Intelligence", icon: "trending" },
+    { href: "/competitors", label: "Competitors", icon: "radar" },
     { href: "/creative", label: "Creative Intelligence", icon: "sparkles", soon: true },
   ] },
   { label: "Creative", items: [
