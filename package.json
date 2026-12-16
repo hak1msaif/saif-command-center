@@ -23,6 +23,7 @@
     "owner:set": "tsx scripts/set-owner.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "csv-parse": "^7.0.3",
     "pg": "^8.23.1",
     "zod": "^4.6.7"

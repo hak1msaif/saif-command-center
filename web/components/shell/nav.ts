@@ -21,6 +21,7 @@ export const NAV: NavGroup[] = [
   { label: "Creative", items: [
     { href: "/scripts", label: "Script Library", icon: "scroll" },
     { href: "/brand", label: "Brand Knowledge", icon: "book" },
+    { href: "/agents", label: "AI War Room", icon: "bot" },
   ] },
   { label: "Production", items: [
     { href: "/production", label: "Production Command Center", icon: "clapper" },

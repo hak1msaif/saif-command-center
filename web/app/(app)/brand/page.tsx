@@ -42,7 +42,7 @@ export default async function BrandPage({ searchParams }: { searchParams: SP }) 
 
       <div className="grid gap-3 md:grid-cols-[1fr_20rem]">
         <Card>
-          <CardHeader title="What each agent can read" subtitle="Counts of approved, current entries. No agent is connected yet; this is what they will receive once they are." />
+          <CardHeader title="What each agent can read" subtitle={<>Counts of approved, current entries. This is what each agent receives with its tasks; agents are set up in the <Link href="/agents" className="underline hover:text-ink">AI War Room</Link>.</>} />
           <ul className="grid gap-2 sm:grid-cols-2">
             {AGENT_SLUGS.map((s) => (
               <li key={s} className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2 text-sm ring-1 ring-white/5">
