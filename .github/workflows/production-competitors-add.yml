@@ -1,0 +1,31 @@
+# Adds competitor accounts in production for the owner (same checks and audit entry as the Competitors page), then asks
+# the worker to read them. Manual only. Accounts: "Name|handle" separated by ";" (add "|youtube" for a YouTube channel).
+name: Production competitors add
+on:
+  workflow_dispatch:
+    inputs:
+      accounts:
+        description: 'Accounts, e.g. "William Scott|williamscxtt; Greg LaV|greglav"'
+        required: true
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+      ACCOUNTS: ${{ inputs.accounts }}
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Add
+        run: |
+          set -o pipefail
+          printf '%s\n' "$ACCOUNTS" | ssh prod "cd /opt/saif && docker compose exec -T worker npx tsx scripts/competitor-add.ts" | tee out.txt
+          { echo '## Competitors added'; echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

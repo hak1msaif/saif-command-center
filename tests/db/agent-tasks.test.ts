@@ -145,9 +145,11 @@ describe("agent task queue", () => {
 
     // Spend today close to the $2 budget: worst case of one more call (16k output tokens at $20/MTok = $0.32) doesn't fit.
     const agent = await one("SELECT id, active_version_id FROM ai_agents WHERE slug = 'editorial_director'");
-    await db.query("INSERT INTO agent_runs (agent_id, agent_version_id, status, model, cost_usd) VALUES ($1, $2, 'succeeded', 'claude-opus-5-5', 1.9)", [agent.id, agent.active_version_id]);
+    // The spend is dated at the run's own clock, so the check holds even when CI crosses midnight UTC.
+    const later = new Date(Date.now() + 10 * 60_000);
+    await db.query("INSERT INTO agent_runs (agent_id, agent_version_id, status, model, cost_usd, created_at) VALUES ($1, $2, 'succeeded', 'claude-opus-5-5', 1.9, $3)", [agent.id, agent.active_version_id, later]);
     const before = fake.calls.length;
-    await run(new Date(Date.now() + 10 * 60_000));
+    await run(later);
     expect(fake.calls.length).toBe(before);
     expect(await task(t.id)).toMatchObject({ status: "ready", last_error: expect.stringMatching(/Daily budget/) });
     await tx(() => cancelTask(db, owner.id, t.id));
