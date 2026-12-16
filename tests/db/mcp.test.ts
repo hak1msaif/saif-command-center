@@ -132,8 +132,20 @@ describe("MCP tools", () => {
 
   it("lists read tools for everyone and draft tools only when approved", async () => {
     const names = (r: { tools: Array<{ name: string }> }) => r.tools.map((t) => t.name).sort();
-    expect(names(await call(who, "tools/list"))).toEqual(["get_brand_knowledge", "get_content", "get_war_room_conversation", "list_content", "list_war_room_conversations", "propose_script_draft", "propose_war_room_message"]);
-    expect(names(await call(readOnly, "tools/list"))).toEqual(["get_brand_knowledge", "get_content", "get_war_room_conversation", "list_content", "list_war_room_conversations"]);
+    const reads = ["get_audience", "get_brand_knowledge", "get_content", "get_follower_growth", "get_platform_overview", "get_trial_reel_results", "get_video_performance",
+      "get_war_room_conversation", "list_content", "list_videos", "list_war_room_conversations"];
+    expect(names(await call(who, "tools/list"))).toEqual([...reads, "propose_script_draft", "propose_war_room_message"].sort());
+    expect(names(await call(readOnly, "tools/list"))).toEqual(reads);
+  });
+
+  it("serves analytics over MCP to a read-only connection, audited with its filters", async () => {
+    const ov = await tool(readOnly, "get_platform_overview", { days: 7 });
+    expect(ov.error).toBe(false);
+    expect(ov.data.window.days).toBe(7);
+    expect((await tool(readOnly, "list_videos", { platform: "youtube", limit: 5 })).data).toMatchObject({ total: 0, videos: [] });
+    expect((await tool(readOnly, "get_video_performance", { id: "nope" })).text).toMatch(/No video/);
+    const last = await one("SELECT detail FROM audit_log WHERE action = 'mcp_tool_called' AND subject_id = $1 AND detail->>'tool' = 'list_videos'", [readOnly.grantId]);
+    expect(last.detail.args).toMatchObject({ platform: "youtube", limit: 5 });
   });
 
   it("reads content and only the brand knowledge ticked for AI chats", async () => {

@@ -67,7 +67,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
           )}
         </fieldset>
         <p className="text-xs text-muted">
-          It can&apos;t publish, approve, change settings, see passwords or keys, or read metrics. Every call is logged. You can disconnect it at any time in Settings.
+          It can&apos;t publish, approve, change settings, or see passwords, keys or platform sign-ins. Every call is logged. You can disconnect it at any time in Settings.
         </p>
         <div className="flex gap-2">
           <button name="answer" value="approve" className="flex-1 rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent-hover">Approve</button>

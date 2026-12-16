@@ -4,8 +4,9 @@ import type { McpPrincipal } from "./oauth.ts";
 
 /**
  * What an AI chat can see and do through MCP. Reads are limited to production content, brand knowledge the owner
- * approved for "AI chats", and War Room conversations. Writes only create mcp_proposals; nothing changes until the
- * owner approves one in the War Room. No metrics, secrets, users, settings, publishing or approvals are reachable.
+ * approved for "AI chats", War Room conversations, and (in analytics.ts) read-only metrics for the owner's own accounts.
+ * Writes only create mcp_proposals; nothing changes until the owner approves one in the War Room. No secrets, tokens,
+ * users, settings, publishing or approvals are reachable.
  */
 type Db = pg.Pool | pg.PoolClient | pg.Client;
 const fail = (m: string) => Object.assign(new Error(m), { code: "P0001" });

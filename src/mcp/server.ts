@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { ORG_AGENTS } from "../agents/org.ts";
 import type { McpPrincipal } from "./oauth.ts";
 import * as T from "./tools.ts";
+import * as A from "./analytics.ts";
 
 /**
  * One MCP server instance per request, bound to the caller's connection (grant). Read tools need saif:read; the two
@@ -21,8 +22,11 @@ export function rateLimited(grantId: string, now = Date.now()): boolean {
 }
 
 const SERVER_INSTRUCTIONS = `This is Hakim Saif's SAIF Media Command Center. You can read production content (scripts, briefs, status),
-brand knowledge Hakim approved for AI chats, and AI War Room conversations. You cannot publish, approve, or change anything directly:
-propose_* tools create drafts that wait for Hakim's approval in the War Room. Don't invent facts about Hakim; use brand knowledge.`;
+brand knowledge Hakim approved for AI chats, AI War Room conversations, and analytics for his own Instagram, TikTok and YouTube accounts
+(platform totals, individual video performance, audience, follower growth and Trial Reel results). You cannot publish, approve, or change
+anything directly: propose_* tools create drafts that wait for Hakim's approval in the War Room. Don't invent facts about Hakim; use brand
+knowledge. Analytics rules: quote numbers with the date they were observed; a null means the platform doesn't provide that number (never
+treat it as 0); compare videos at a similar age; combined follower counts are not unique people.`;
 
 export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpServer {
   const server = new McpServer({ name: "saif-command-center", version: "1.0.0" }, { instructions: SERVER_INSTRUCTIONS });
@@ -42,7 +46,7 @@ export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpS
       if (!known) console.error("[mcp]", tool, e);
       return { content: [{ type: "text" as const, text: error }], isError: true };
     } finally {
-      const idArgs = Object.fromEntries(Object.entries(args ?? {}).filter(([k]) => ["code", "id", "state", "to", "thread_id", "limit"].includes(k)));
+      const idArgs = Object.fromEntries(Object.entries(args ?? {}).filter(([k]) => ["code", "id", "state", "to", "thread_id", "limit", "platform", "days", "since", "until", "trial", "sort", "offset"].includes(k)));
       await db.query("INSERT INTO audit_log (actor_user_id, actor_service, action, subject_type, subject_id, detail) VALUES ($1, $2, 'mcp_tool_called', 'mcp_grant', $3, $4)",
         [who.userId, `mcp:${who.app}`, who.grantId, JSON.stringify({ tool, ok, error, args: idArgs, ms: Date.now() - started })]).catch((e) => console.error("[mcp] audit", e));
     }
@@ -87,6 +91,62 @@ export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpS
     inputSchema: z.object({ id: z.string().uuid().describe("Conversation id from list_war_room_conversations") }),
     annotations: read,
   }, run("get_war_room_conversation", "saif:read", (a) => T.getThread(db, a.id)));
+
+  const platform = z.enum(["instagram", "tiktok", "youtube"]).optional().describe("Only this platform; leave out for all connected platforms");
+  server.registerTool("get_platform_overview", {
+    title: "Platform overview",
+    description: "Per connected account: current followers and change over the window, posts published in the window (Trial Reels vs regular, their lifetime views, likes, shares, saves, engagement rate), Instagram account-level totals with the exact window they cover, YouTube daily analytics sums, and when each data sync last ran.",
+    inputSchema: z.object({ platform, days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional().describe("Window in days (default 30)") }),
+    annotations: read,
+  }, run("get_platform_overview", "saif:read", (a) => A.platformOverview(db, a)));
+
+  server.registerTool("list_videos", {
+    title: "List videos with performance",
+    description: "Hakim's published posts and videos with their latest metrics (views, reach, likes, comments, shares, saves, engagement rate, shares and saves per 1,000 views, average watch time, skip rate) and the post's age when observed. Filter by platform, dates, Trial Reels or text; sort by date or performance.",
+    inputSchema: z.object({
+      platform,
+      since: z.string().max(30).optional().describe("Published on or after this date, e.g. 2026-11-01"),
+      until: z.string().max(30).optional().describe("Published before this date"),
+      trial: z.boolean().optional().describe("true = only Instagram Trial Reels, false = only regular posts"),
+      search: z.string().max(100).optional().describe("Text in the caption or title, or a platform media id"),
+      sort: z.enum(["published", "views", "engagement_rate", "shares_per_1k", "saves_per_1k"]).optional(),
+      limit: z.number().int().min(1).max(50).optional(),
+      offset: z.number().int().min(0).max(100000).optional(),
+    }),
+    annotations: read,
+  }, run("list_videos", "saif:read", (a) => A.listVideos(db, a)));
+
+  server.registerTool("get_video_performance", {
+    title: "One video's performance",
+    description: "Everything measured for one post or video: a consistent metrics snapshot with ratios, the latest value of every metric with its source, how it compares with similar posts at the same age (percentile, medians), its views over time, YouTube daily analytics, and any Trial Reel experiment it belongs to.",
+    inputSchema: z.object({ id: z.string().min(3).max(80).describe("Video id from list_videos, or the platform's media id") }),
+    annotations: read,
+  }, run("get_video_performance", "saif:read", (a) => A.videoPerformance(db, a.id)));
+
+  server.registerTool("get_audience", {
+    title: "Audience intelligence",
+    description: "Latest audience breakdowns: follower and engaged-audience age, gender, country and city; the hours followers are online; and the follower vs non-follower split of views and reach. Each comes with the window it covers.",
+    inputSchema: z.object({ platform }),
+    annotations: read,
+  }, run("get_audience", "saif:read", (a) => A.audience(db, a)));
+
+  server.registerTool("get_follower_growth", {
+    title: "Follower growth and goals",
+    description: "Follower counts per day for each platform, Instagram daily follows, unfollows and net growth, and progress toward Hakim's follower goals (remaining and needed per day).",
+    inputSchema: z.object({ platform, days: z.number().int().min(7).max(365).optional().describe("Days of history (default 90)") }),
+    annotations: read,
+  }, run("get_follower_growth", "saif:read", (a) => A.followerGrowth(db, a)));
+
+  server.registerTool("get_trial_reel_results", {
+    title: "Trial Reel results",
+    description: "Instagram Trial Reels: how many, each trial's views, shares, saves, watch time and skip rate, an index against typical trials at the same age, the best and worst performers, and any A/B experiments with an evidence-based verdict.",
+    inputSchema: z.object({
+      since: z.string().max(30).optional().describe("Only trials published on or after this date"),
+      sort: z.enum(["recent", "best", "worst"]).optional().describe("recent (default), or best/worst by index (trials at least 48 h old)"),
+      limit: z.number().int().min(1).max(50).optional(),
+    }),
+    annotations: read,
+  }, run("get_trial_reel_results", "saif:read", (a) => A.trialReelResults(db, a)));
 
   if (who.scopes.includes("saif:propose")) {
     const draft = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;

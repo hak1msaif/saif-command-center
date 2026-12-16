@@ -1,20 +1,12 @@
 import "server-only";
 import { db } from "../db";
 import type { Platform } from "../context";
+import { FOLLOWER_METRIC, NORM_BD, PREFER_LIVE, VALID_OBS } from "./metrics";
 
 export interface Obs { value: number; observedAt: Date; quality: string; source: string }
 
-export const FOLLOWER_METRIC: Record<Platform, string> = {
-  instagram: "account_followers_count", tiktok: "account_follower_count", youtube: "data_subscriberCount",
-};
-
-const VALID = `o.quality <> 'rejected' AND NOT EXISTS (SELECT 1 FROM metric_observations c WHERE c.supersedes_id = o.id)`;
-/** When the same window was stored by the live API and by an import, use the live API row (then the latest of that source). Never sum across sources. */
-export const PREFER_LIVE = `(o.source = 'instagram_api') DESC`;
-/** Meta names the follower split "follower_type" for views and "follow_type" for reach (the Buzzfy import used follow_type too).
- *  Outside follows/unfollows both mean the same split, so they are one key before de-duplicating; otherwise one day could count twice. */
-const NORM_BD = `(CASE WHEN o.metric_name <> 'account_follows_and_unfollows' AND o.breakdown ? 'follow_type'
-  THEN (o.breakdown - 'follow_type') || jsonb_build_object('follower_type', o.breakdown->'follow_type') ELSE o.breakdown END)`;
+export { FOLLOWER_METRIC, PREFER_LIVE } from "./metrics";
+const VALID = VALID_OBS;
 
 export interface Account {
   id: string; platform: Platform; handle: string; displayName: string | null; profileUrl: string | null; placeholder: boolean;
