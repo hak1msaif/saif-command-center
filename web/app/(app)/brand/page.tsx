@@ -119,7 +119,7 @@ export default async function BrandPage({ searchParams }: { searchParams: SP }) 
         </Card>
         {isOwner && (
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><Upload className="size-4" /> Import a document</span>} subtitle={<>.txt or .md, split at its headings into private drafts. A line like <code className="text-ink">Recommended access: Chief Creative Director, Editorial Director</code> in a section pre-fills the permission matrix. Missing or unclear lines stay private.</>} />
+            <CardHeader title={<span className="flex items-center gap-2"><Upload className="size-4" /> Import a document</span>} subtitle={<>.txt or .md, split at its headings into private drafts. A line like <code className="text-ink">Recommended access: ChatGPT, Claude, Grok</code> in a section pre-fills the permission matrix (ChatGPT = Chief Creative Director, Claude = Editorial Director, Grok = Chief Intelligence Officer). SAIF Studio is never given access here. Missing or unclear lines stay private.</>} />
             <form action={importBrandDocument} className="space-y-2">
               <Field label="Source name"><input name="source" required maxLength={200} placeholder="Creative Team Brief (Dec 15, 2026)" className={inputCls} /></Field>
               <input name="file" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" aria-label="Document file" className="block w-full text-xs text-muted file:mr-2 file:rounded-md file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-ink" />
