@@ -11,7 +11,7 @@ type Db = pg.Pool | pg.PoolClient | pg.Client;
 export const SCOPES = ["saif:read", "saif:propose"] as const;
 export type Scope = (typeof SCOPES)[number];
 export const SCOPE_TEXT: Record<Scope, string> = {
-  "saif:read": "Read content, scripts, briefs, brand knowledge you approved for AI chats, and War Room conversations",
+  "saif:read": "Read content, scripts, briefs, brand knowledge you approved for AI chats, War Room conversations, and analytics for your own accounts (views, audience, follower growth, Trial Reels)",
   "saif:propose": "Submit drafts (War Room messages, script drafts) that wait for your approval",
 };
 export const ACCESS_TTL_S = 3600;
