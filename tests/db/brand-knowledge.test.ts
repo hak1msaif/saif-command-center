@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentKnowledge, decideEntry, guessCategory, importDocument, retireEntry, splitDocument, writeVersion } from "../../src/brand/knowledge.ts";
+import { agentKnowledge, applyPermissions, decideEntry, guessCategory, importDocument, parseAccess, retireEntry, roleAgents, splitDocument, writeVersion } from "../../src/brand/knowledge.ts";
 import { expectDbError, freshDb } from "./helpers.ts";
 
 // Directive section 17: nothing reaches an agent unless the owner approved that exact version for it; private stays private.
@@ -80,5 +80,89 @@ describe("brand knowledge", () => {
     expect((await agentKnowledge(db, "editorial_director")).map((k) => k.title)).toEqual(["Positioning"]);
     const actions = (await db.query("SELECT action FROM audit_log WHERE subject_type = 'brand_entry' ORDER BY id")).rows.map((r) => r.action);
     expect(actions).toEqual(expect.arrayContaining(["brand_entry_imported", "brand_entry_decided", "brand_entry_edited", "brand_entry_retired"]));
+  });
+});
+
+// Dec 16: bulk approval with recommended agent permissions read from each imported Markdown section.
+const MD = `# Positioning
+**Recommended access:** Chief Creative Director, Editorial Director
+
+Hakim teaches closing.
+
+## Voice
+- Access: all agents except Publishing Agent
+Direct, no hype.
+
+## Owner notes
+PRIVATE - do not share.
+Recommended access: all agents
+
+## Claims
+Access: the marketing people
+500+ students.
+
+## Pillars
+Three pillars.
+
+## Chats
+Recommended access: Your AI chats, Grok
+For the connector.
+`;
+
+describe("recommended permissions and bulk approval", () => {
+  const key = (t: string) => `md-brief/${t}`;
+  const rec = async (k: string) => one("SELECT recommendation_status AS s, recommended_agents AS a, recommendation_note AS n, body FROM brand_memory_entries WHERE entry_key = $1 AND is_current", [key(k)]);
+
+  it("reads access lines, removes clean ones from the text, and defaults to private when missing or unclear", async () => {
+    expect(parseAccess("Editorial Director only")).toMatchObject({ status: "recommended", agents: ["editorial_director"] });
+    expect(parseAccess("Claude")).toMatchObject({ status: "ambiguous", agents: [] }); // could be the Editorial Director or your AI chats
+    expect(parseAccess("private, Editorial Director")).toMatchObject({ status: "ambiguous" });
+    const r = await tx(() => importDocument(db, owner.id, MD, "MD Brief"));
+    expect(r).toMatchObject({ sections: 6, created: 6, recommended: 3, ambiguous: 2, missing: 1 });
+    expect(await rec("positioning")).toMatchObject({ s: "recommended", a: ["creative_director", "editorial_director"], body: "Hakim teaches closing." });
+    expect(await rec("voice")).toMatchObject({ s: "recommended", a: ["creative_director", "editorial_director", "intelligence_director"], body: "Direct, no hype." });
+    expect(await rec("owner-notes")).toMatchObject({ s: "ambiguous", a: [] }); // private in the source beats a recommendation
+    expect((await rec("claims")).body).toContain("Access: the marketing people"); // an unreadable line stays in the text
+    expect(await rec("pillars")).toMatchObject({ s: "none", a: [] });
+    expect(await rec("chats")).toMatchObject({ s: "recommended", a: ["intelligence_director", "ai_chats"] });
+    // A recommendation grants nothing by itself.
+    expect((await agentKnowledge(db, "creative_director")).filter((k) => k.sourceDoc === "MD Brief")).toEqual([]);
+    await expectDbError(db.query("UPDATE brand_memory_entries SET recommended_agents = '{publishing_agent}', recommendation_status = 'recommended' WHERE entry_key = $1", [key("pillars")]), /immutable/);
+    expect(roleAgents("biography")).toEqual([]);
+    expect(roleAgents("forbidden_topic")).toEqual(["creative_director", "editorial_director", "publishing_agent"]);
+  });
+
+  it("applies a whole reviewed plan in one decision, per exact version, and logs it", async () => {
+    const v = async (k: string) => (await one("SELECT version FROM brand_memory_entries WHERE entry_key = $1 AND is_current", [key(k)])).version as number;
+    const plan = [
+      { key: key("positioning"), version: await v("positioning"), agents: ["creative_director", "editorial_director"] },
+      { key: key("voice"), version: await v("voice"), agents: ["editorial_director"] }, // override
+      { key: key("owner-notes"), version: await v("owner-notes"), agents: [] },
+      { key: key("pillars"), version: await v("pillars"), agents: [] },
+    ];
+    await expectDbError(tx(() => applyPermissions(db, admin, plan)), /Only the owner/);
+    const s = await tx(() => applyPermissions(db, owner, plan));
+    expect(s).toMatchObject({ applied: 4, shared: 2, madePrivate: 2, unchanged: 0, followedRecommendation: 3, overrides: 1, perAgent: { creative_director: 1, editorial_director: 2 } });
+    expect((await agentKnowledge(db, "editorial_director")).filter((k) => k.sourceDoc === "MD Brief").map((k) => k.title).sort()).toEqual(["Positioning", "Voice"]);
+    expect((await agentKnowledge(db, "intelligence_director")).filter((k) => k.sourceDoc === "MD Brief")).toEqual([]);
+    const batch = await one("SELECT detail FROM audit_log WHERE action = 'brand_permissions_applied' ORDER BY id DESC LIMIT 1");
+    expect(batch.detail).toMatchObject({ applied: 4, overrides: 1 });
+    const per = (await db.query("SELECT detail FROM audit_log WHERE action = 'brand_entry_decided' AND detail->>'batch' = $1", [s.batch])).rows;
+    expect(per).toHaveLength(4);
+    expect(per.find((r) => r.detail.audience.agents?.[0] === "editorial_director" && r.detail.audience.agents.length === 1).detail.followed_recommendation).toBe(false);
+    // Re-applying the same plan leaves approved entries alone.
+    expect(await tx(() => applyPermissions(db, owner, plan))).toMatchObject({ applied: 0, unchanged: 4 });
+  });
+
+  it("applies nothing if any entry changed since the review", async () => {
+    const before = await one("SELECT version FROM brand_memory_entries WHERE entry_key = $1 AND is_current", [key("claims")]);
+    const chats = await one("SELECT version FROM brand_memory_entries WHERE entry_key = $1 AND is_current", [key("chats")]);
+    await tx(() => writeVersion(db, admin.id, key("claims"), { title: "Claims", category: "approved_claim", body: "600+ students." }));
+    const plan = [{ key: key("chats"), version: chats.version, agents: ["ai_chats"] }, { key: key("claims"), version: before.version, agents: ["editorial_director"] }];
+    await expectDbError(tx(() => applyPermissions(db, owner, plan)), /changed since you opened the review.*Nothing was applied/);
+    expect((await one("SELECT status FROM brand_memory_entries WHERE entry_key = $1 AND is_current", [key("chats")])).status).toBe("draft");
+    // An edit keeps the source's recommendation on the new version.
+    expect((await rec("claims")).s).toBe("ambiguous");
+    await expectDbError(tx(() => applyPermissions(db, owner, [{ key: key("chats"), version: chats.version, agents: ["root"] }])), /Unknown agent/);
   });
 });

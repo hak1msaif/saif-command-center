@@ -17,7 +17,93 @@ export type Category = (typeof CATEGORIES)[number];
 /** Who can be given an entry. "ai_chats" = Hakim's own Claude/ChatGPT chats through MCP; only entries ticked for it reach them. */
 export const AGENT_SLUGS = ["creative_director", "editorial_director", "intelligence_director", "publishing_agent", "ai_chats"] as const;
 
-export interface Section { title: string; body: string; flaggedPrivate: boolean }
+export const AGENTS_ONLY = ["creative_director", "editorial_director", "intelligence_director", "publishing_agent"] as const;
+export type Slug = (typeof AGENT_SLUGS)[number];
+
+export const AGENT_NAME: Record<Slug, string> = {
+  creative_director: "Chief Creative Director", editorial_director: "Editorial Director", intelligence_director: "Chief Intelligence Officer",
+  publishing_agent: "Publishing Agent", ai_chats: "Your AI chats",
+};
+
+export type RecStatus = "none" | "private" | "recommended" | "ambiguous";
+export interface Recommendation { status: RecStatus; agents: Slug[]; note: string }
+export interface Section { title: string; body: string; flaggedPrivate: boolean; recommendation: Recommendation }
+
+/** Names a document may use for each reader. Provider names that could mean two readers (Claude, ChatGPT) are left out on purpose. */
+const ALIASES: Record<string, Slug[] | "private"> = {};
+const alias = (target: Slug[] | "private", ...names: string[]) => { for (const n of names) ALIASES[n] = target; };
+alias([...AGENTS_ONLY], "all", "all agents", "every agent", "everyone", "all ai agents", "ai agents", "ai team", "ai organization", "ai org", "all departments");
+alias("private", "private", "owner only", "owner", "hakim only", "founder only", "only hakim", "none", "no agents", "nobody", "no one", "do not share", "confidential", "restricted", "not shared");
+alias(["creative_director"], "creative director", "chief creative director", "ccd", "creative_director");
+alias(["editorial_director"], "editorial director", "editorial", "editorial_director", "editorial team");
+alias(["intelligence_director"], "chief intelligence officer", "intelligence officer", "intelligence director", "intelligence", "cio", "grok", "grokbot", "intelligence_director");
+alias(["publishing_agent"], "publishing agent", "publishing", "publisher", "publishing_agent", "distribution agent");
+alias(["ai_chats"], "ai chats", "your ai chats", "ai_chats", "chats", "ai chat", "mcp", "connected chats", "connector");
+
+/** "Recommended access: …", "**Agent permissions:** …", "Access - …", "<!-- access: … -->" (Markdown emphasis and list marks allowed). */
+const REC_LINE = /^\s*(?:<!--\s*)?(?:[-*>]\s+)?(?:\*\*|__)?\s*(?:recommended\s+(?:agent\s+)?(?:access|permissions?|agents?|visibility)|(?:agent\s+)?access|(?:agent\s+)?permissions?|visibility|share\s+with)\s*(?:\*\*|__)?\s*[:=\u2013\u2014-]\s*(?:\*\*|__)?\s*(.+?)\s*(?:\*\*|__)?\s*(?:-->)?\s*$/i;
+
+const norm = (t: string) => t.toLowerCase().replace(/[`*"'\u2018\u2019\u201c\u201d.!]/g, " ").replace(/[-_]/g, " ").replace(/\s+/g, " ").trim()
+  .replace(/^(?:the|our|only)\s+/, "").replace(/\s+only$/, "").trim();
+
+function lookup(token: string): Slug[] | "private" | null {
+  const t = norm(token);
+  if (!t) return [];
+  return ALIASES[t] ?? ALIASES[t.replace(/\s+agent$/, "")] ?? ALIASES[t.replace(/s$/, "")] ?? null;
+}
+
+/** Reads one access value. Anything it can't read with certainty is "ambiguous", which the app treats as private. */
+export function parseAccess(value: string): Recommendation {
+  const v = value.replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]\([^)]*\)/g, " ").trim();
+  const except = norm(v).match(/^(?:all|all agents|everyone|every agent)\s+(?:except|but|apart from|other than)\s+(.+)$/);
+  const split = (x: string) => x.split(/\s*(?:,|;|\/|\+|&|\band\b|\|)\s*/i).map((t) => t.trim()).filter(Boolean);
+  const unknown: string[] = [];
+  const read = (tokens: string[]) => {
+    let priv = false; const agents = new Set<Slug>();
+    for (const t of tokens) {
+      const r = lookup(t);
+      if (r === "private") priv = true; else if (r === null) unknown.push(t.trim()); else r.forEach((a) => agents.add(a));
+    }
+    return { priv, agents };
+  };
+  if (except) {
+    const { priv, agents: minus } = read(split(except[1]!));
+    if (unknown.length || priv) return { status: "ambiguous", agents: [], note: `Couldn't read "${value.trim()}"; kept private` };
+    const agents = AGENTS_ONLY.filter((a) => !minus.has(a));
+    return agents.length ? { status: "recommended", agents, note: `Recommended in the source: ${value.trim()}` } : { status: "private", agents: [], note: "The source excludes every agent" };
+  }
+  const { priv, agents } = read(split(v));
+  if (unknown.length) return { status: "ambiguous", agents: [], note: `Didn't recognise ${unknown.map((u) => `"${u}"`).join(", ")}; kept private` };
+  if (priv && agents.size) return { status: "ambiguous", agents: [], note: `The source says both private and some agents ("${value.trim()}"); kept private` };
+  if (priv) return { status: "private", agents: [], note: "Marked private in the source" };
+  if (!agents.size) return { status: "none", agents: [], note: "No access named in the source; private by default" };
+  const ordered = AGENT_SLUGS.filter((a) => agents.has(a));
+  return { status: "recommended", agents: ordered, note: `Recommended in the source: ${value.trim()}` };
+}
+
+/** Finds the access line(s) in a section, removes them from the text, and decides the recommendation. */
+export function detectRecommendation(body: string, flaggedPrivate: boolean): { body: string; recommendation: Recommendation } {
+  const lines = body.split("\n");
+  const found: Array<{ i: number; rec: Recommendation }> = [];
+  lines.forEach((l, i) => { const m = l.match(REC_LINE); if (m) found.push({ i, rec: parseAccess(m[1]!) }); });
+  if (!found.length) {
+    return { body, recommendation: flaggedPrivate
+      ? { status: "private", agents: [], note: "Marked private in the source" }
+      : { status: "none", agents: [], note: "No access named in the source; private by default" } };
+  }
+  // Only lines that were read cleanly are removed from the text; an unreadable line stays so nothing is lost.
+  const drop = new Set(found.filter((f) => f.rec.status !== "ambiguous").map((f) => f.i));
+  const stripped = lines.filter((_, i) => !drop.has(i)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const recs = found.map((f) => f.rec);
+  let rec: Recommendation;
+  if (recs.some((r) => r.status === "ambiguous")) rec = recs.find((r) => r.status === "ambiguous")!;
+  else if (recs.length > 1 && new Set(recs.map((r) => `${r.status}:${r.agents.join(",")}`)).size > 1) rec = { status: "ambiguous", agents: [], note: "The section names different access more than once; kept private" };
+  else rec = recs[0]!;
+  // Any sign of privacy in the section's own text outweighs a recommendation to share it.
+  const saysPrivate = flaggedPrivate || /^\s*(?:[-*>]\s*)?(?:\*\*)?(?:private|confidential)\b|\bdo not share\b|\bowner[- ]only\b/im.test(stripped);
+  if (saysPrivate && rec.status === "recommended") rec = { status: "ambiguous", agents: [], note: `The section says private but also recommends ${rec.agents.map((a) => AGENT_NAME[a]).join(", ")}; kept private` };
+  return { body: stripped || body, recommendation: rec };
+}
 
 const PRIVATE_MARK = /\b(private|owner[- ]only|do not share|confidential)\b/i;
 const MAX_BODY = 20_000;
@@ -48,11 +134,12 @@ export function splitDocument(text: string): Section[] {
   }
   push();
   return out.flatMap((s) => {
-    const body = s.lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/[ \t]{3,}/g, "  ").trim();
-    const flaggedPrivate = PRIVATE_MARK.test(s.title) || /\b(private|owner-only)\b[^.\n]{0,40}\b(section|material|information|context)\b/i.test(body);
-    if (body.length <= MAX_BODY) return [{ title: s.title, body, flaggedPrivate }];
+    const raw = s.lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/[ \t]{3,}/g, "  ").trim();
+    const flaggedPrivate = PRIVATE_MARK.test(s.title) || /\b(private|owner-only)\b[^.\n]{0,40}\b(section|material|information|context)\b/i.test(raw);
+    const { body, recommendation } = detectRecommendation(raw, flaggedPrivate);
+    if (body.length <= MAX_BODY) return [{ title: s.title, body, flaggedPrivate, recommendation }];
     const parts: Section[] = [];
-    for (let i = 0, n = 1; i < body.length; i += MAX_BODY, n++) parts.push({ title: `${s.title} (part ${n})`, body: body.slice(i, i + MAX_BODY), flaggedPrivate });
+    for (let i = 0, n = 1; i < body.length; i += MAX_BODY, n++) parts.push({ title: `${s.title} (part ${n})`, body: body.slice(i, i + MAX_BODY), flaggedPrivate, recommendation });
     return parts;
   });
 }
@@ -97,35 +184,45 @@ export async function importDocument(db: Db, userId: string, text: string, sourc
     if (n > 1) key += `-${n}`;
     const r = await writeVersion(db, userId, key, {
       title: s.title, category: guessCategory(s.title), body: s.body, sourceDoc,
-      sourceRef: s.flaggedPrivate ? `${s.title} (marked private in the source)` : s.title,
+      sourceRef: s.flaggedPrivate ? `${s.title} (marked private in the source)` : s.title, recommendation: s.recommendation,
     }, "brand_entry_imported");
     if (r.created) created++; else unchanged++;
   }
-  return { sections: sections.length, created, unchanged, flaggedPrivate: sections.filter((s) => s.flaggedPrivate).length };
+  const count = (st: RecStatus) => sections.filter((s) => s.recommendation.status === st).length;
+  return { sections: sections.length, created, unchanged, flaggedPrivate: sections.filter((s) => s.flaggedPrivate).length,
+    recommended: count("recommended"), privateBySource: count("private"), missing: count("none"), ambiguous: count("ambiguous") };
 }
 
 /** Writes a new version of an entry (always a private draft). Returns created=false when the text is unchanged. */
-export async function writeVersion(db: Db, userId: string, key: string, v: { title: string; category: string; body: string; sourceDoc?: string | null; sourceRef?: string | null }, action = "brand_entry_edited") {
+export async function writeVersion(db: Db, userId: string, key: string,
+  v: { title: string; category: string; body: string; sourceDoc?: string | null; sourceRef?: string | null; recommendation?: Recommendation }, action = "brand_entry_edited") {
   if (!(CATEGORIES as readonly string[]).includes(v.category)) throw fail("Pick a category");
   const body = v.body.trim();
   if (!body || !v.title.trim()) throw fail("Give the entry a title and text");
   const cur = (await db.query(
-    "SELECT id, version, title, category, body, source_doc, source_ref FROM brand_memory_entries WHERE entry_key = $1 AND is_current FOR UPDATE", [key])).rows[0];
-  if (cur && cur.title === v.title.trim() && cur.category === v.category && cur.body === body) return { created: false, version: cur.version as number };
+    `SELECT id, version, title, category, body, source_doc, source_ref, recommended_agents, recommendation_status, recommendation_note
+     FROM brand_memory_entries WHERE entry_key = $1 AND is_current FOR UPDATE`, [key])).rows[0];
+  // An edit keeps the source's recommendation; a re-import with a different recommendation is a new version.
+  const rec: Recommendation = v.recommendation ?? (cur ? { status: cur.recommendation_status, agents: cur.recommended_agents, note: cur.recommendation_note ?? "" }
+    : { status: "none", agents: [], note: "Written in the Command Center; private until you choose" });
+  const sameRec = cur && cur.recommendation_status === rec.status && (cur.recommended_agents as string[]).join(",") === rec.agents.join(",");
+  if (cur && cur.title === v.title.trim() && cur.category === v.category && cur.body === body && sameRec) return { created: false, version: cur.version as number };
   const version = ((await db.query("SELECT coalesce(max(version), 0) + 1 AS v FROM brand_memory_entries WHERE entry_key = $1", [key])).rows[0].v) as number;
   if (cur) await db.query("UPDATE brand_memory_entries SET is_current = false WHERE id = $1", [cur.id]);
   await db.query(
-    `INSERT INTO brand_memory_entries (entry_key, version, category, title, body, visibility, status, authored_by, source_doc, source_ref, created_at)
-     VALUES ($1, $2, $3, $4, $5, 'owner_only', 'draft', $6, $7, $8, clock_timestamp())`,
-    [key, version, v.category, v.title.trim().slice(0, 200), body, userId, v.sourceDoc ?? cur?.source_doc ?? null, v.sourceRef ?? cur?.source_ref ?? null]);
-  await audit(db, userId, action, key, { version, category: v.category, previous_version: cur?.version ?? null });
+    `INSERT INTO brand_memory_entries (entry_key, version, category, title, body, visibility, status, authored_by, source_doc, source_ref, created_at,
+       recommended_agents, recommendation_status, recommendation_note)
+     VALUES ($1, $2, $3, $4, $5, 'owner_only', 'draft', $6, $7, $8, clock_timestamp(), $9, $10, $11)`,
+    [key, version, v.category, v.title.trim().slice(0, 200), body, userId, v.sourceDoc ?? cur?.source_doc ?? null, v.sourceRef ?? cur?.source_ref ?? null,
+      rec.agents, rec.status, rec.note.slice(0, 500) || null]);
+  await audit(db, userId, action, key, { version, category: v.category, previous_version: cur?.version ?? null, recommendation: { status: rec.status, agents: rec.agents } });
   return { created: true, version };
 }
 
 export type Audience = { kind: "all" } | { kind: "some"; agents: string[] } | { kind: "private" };
 
 /** Owner decision on the current version: approve for all agents, for named agents, or keep private (no agent sees it). */
-export async function decideEntry(db: Db, user: { id: string; role: string }, key: string, version: number, audience: Audience) {
+export async function decideEntry(db: Db, user: { id: string; role: string }, key: string, version: number, audience: Audience, auditExtra: object = {}) {
   if (user.role !== "owner") throw fail("Only the owner can approve brand knowledge");
   const cur = (await db.query("SELECT id, version FROM brand_memory_entries WHERE entry_key = $1 AND is_current FOR UPDATE", [key])).rows[0];
   if (!cur || cur.version !== version) throw fail("That entry changed; review the latest version");
@@ -140,7 +237,67 @@ export async function decideEntry(db: Db, user: { id: string; role: string }, ke
       "UPDATE brand_memory_entries SET visibility = $2, allowed_agent_slugs = $3, status = 'approved', approved_by = $4, approved_at = now() WHERE id = $1",
       [cur.id, audience.kind === "all" ? "all_agents" : "restricted_roles", audience.kind === "some" ? audience.agents : [], user.id]);
   }
-  await audit(db, user.id, "brand_entry_decided", key, { version, audience });
+  await audit(db, user.id, "brand_entry_decided", key, { version, audience, ...auditExtra });
+}
+
+/**
+ * Role presets for the permission matrix: which categories each agent needs for its job. Personal categories
+ * (biography, life story, faith, business history, accomplishments) are never shared by a preset, and neither is
+ * anything for "Your AI chats": those need the owner's own tick.
+ */
+export const ROLE_CATEGORIES: Record<(typeof AGENTS_ONLY)[number], readonly Category[]> = {
+  creative_director: ["positioning", "audience", "content_pillar", "creative_preference", "communication_style", "approved_claim", "story_restriction",
+    "forbidden_topic", "brand_decision", "strategy", "business_objective", "operating_model"],
+  editorial_director: ["positioning", "audience", "content_pillar", "creative_preference", "communication_style", "approved_claim", "story_restriction", "forbidden_topic"],
+  intelligence_director: ["positioning", "audience", "content_pillar", "strategy", "business_objective"],
+  publishing_agent: ["communication_style", "approved_claim", "story_restriction", "forbidden_topic"],
+};
+export function roleAgents(category: string): Slug[] {
+  return AGENTS_ONLY.filter((a) => (ROLE_CATEGORIES[a] as readonly string[]).includes(category));
+}
+
+export interface PermissionItem { key: string; version: number; agents: string[] }
+export interface PermissionSummary { batch: string; applied: number; shared: number; madePrivate: number; unchanged: number; followedRecommendation: number; overrides: number; perAgent: Record<string, number> }
+
+/**
+ * Applies one reviewed permission plan in a single decision. Each item names the exact version the owner looked at;
+ * if any entry changed since, nothing is applied. An empty agent list approves the entry as private. Approved entries
+ * whose access is unchanged are left as they were. Run inside one transaction.
+ */
+export async function applyPermissions(db: Db, user: { id: string; role: string }, items: PermissionItem[]): Promise<PermissionSummary> {
+  if (user.role !== "owner") throw fail("Only the owner can approve brand knowledge");
+  if (!items.length) throw fail("Select at least one entry");
+  if (items.length > 500) throw fail("Apply at most 500 entries at a time");
+  const keys = new Set<string>();
+  for (const it of items) {
+    if (keys.has(it.key)) throw fail(`${it.key} appears twice`);
+    keys.add(it.key);
+    const bad = it.agents.filter((a) => !(AGENT_SLUGS as readonly string[]).includes(a));
+    if (bad.length) throw fail(`Unknown agent ${bad[0]}`);
+  }
+  const batch = (await db.query("SELECT gen_random_uuid()::text AS id")).rows[0].id as string;
+  const sum: PermissionSummary = { batch, applied: 0, shared: 0, madePrivate: 0, unchanged: 0, followedRecommendation: 0, overrides: 0, perAgent: {} };
+  const stale: string[] = [];
+  for (const it of items) {
+    const cur = (await db.query(
+      `SELECT version, title, status, visibility::text AS visibility, allowed_agent_slugs AS agents, recommended_agents AS rec, recommendation_status AS rec_status
+       FROM brand_memory_entries WHERE entry_key = $1 AND is_current FOR UPDATE`, [it.key])).rows[0];
+    if (!cur || cur.version !== it.version || cur.status === "retired") { stale.push(cur?.title ?? it.key); continue; }
+    const want = AGENT_SLUGS.filter((a) => it.agents.includes(a));
+    const now = cur.status !== "approved" ? null : cur.visibility === "owner_only" ? [] : cur.visibility === "all_agents" ? [...AGENTS_ONLY] : AGENT_SLUGS.filter((a) => (cur.agents as string[]).includes(a));
+    if (now && now.join(",") === want.join(",")) { sum.unchanged++; continue; }
+    const followed = want.join(",") === (cur.rec_status === "recommended" ? AGENT_SLUGS.filter((a) => (cur.rec as string[]).includes(a)) : []).join(",");
+    await decideEntry(db, user, it.key, it.version, want.length ? { kind: "some", agents: want } : { kind: "private" },
+      { batch, followed_recommendation: followed, recommendation: { status: cur.rec_status, agents: cur.rec }, previous: now ?? "draft" });
+    sum.applied++;
+    if (want.length) sum.shared++; else sum.madePrivate++;
+    if (followed) sum.followedRecommendation++; else sum.overrides++;
+    for (const a of want) sum.perAgent[a] = (sum.perAgent[a] ?? 0) + 1;
+  }
+  if (stale.length) throw fail(`${stale.length} entr${stale.length === 1 ? "y" : "ies"} changed since you opened the review (${stale.slice(0, 3).join(", ")}${stale.length > 3 ? ", …" : ""}). Nothing was applied; reload and review again.`);
+  await db.query("INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id, detail) VALUES ($1, 'brand_permissions_applied', 'brand_batch', $2, $3)",
+    [user.id, batch, JSON.stringify({ ...sum, entries: items.map((i) => ({ key: i.key, version: i.version, agents: i.agents })) })]);
+  return sum;
 }
 
 export async function retireEntry(db: Db, user: { id: string; role: string }, key: string) {
