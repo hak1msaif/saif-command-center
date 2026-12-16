@@ -36,7 +36,21 @@ const config: NextConfig = {
   // Brand documents are imported as text through a Server Action (owner only); the default 1 MB is too small for the master archive.
   experimental: { serverActions: { bodySizeLimit: "2mb" } },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/((?!oauth/).*)", headers: securityHeaders },
+      // The consent page sends the browser back to the AI app that asked (Claude or ChatGPT) after the owner decides.
+      { source: "/oauth/:path*", headers: securityHeaders.map((h) => h.key !== "Content-Security-Policy" ? h
+        : { ...h, value: h.value.replace("form-action 'self'", "form-action 'self' https://claude.ai https://chatgpt.com http://localhost:* http://127.0.0.1:*") }) },
+    ];
+  },
+  // OAuth discovery documents for MCP clients (RFC 8414, RFC 9728).
+  async rewrites() {
+    return [
+      { source: "/.well-known/oauth-authorization-server", destination: "/api/oauth/metadata/server" },
+      { source: "/.well-known/oauth-authorization-server/:path*", destination: "/api/oauth/metadata/server" },
+      { source: "/.well-known/oauth-protected-resource", destination: "/api/oauth/metadata/resource" },
+      { source: "/.well-known/oauth-protected-resource/:path*", destination: "/api/oauth/metadata/resource" },
+    ];
   },
 };
 export default config;

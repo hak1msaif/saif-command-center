@@ -34,6 +34,9 @@ export async function brandCounts() {
      FROM brand_memory_entries WHERE is_current`)).rows[0];
   const per = (await db().query(
     `SELECT s.slug, (SELECT count(*)::int FROM agent_brand_knowledge(s.slug)) AS n
-     FROM unnest(ARRAY['creative_director','editorial_director','intelligence_director','publishing_agent']) AS s(slug)`)).rows as Array<{ slug: string; n: number }>;
+     FROM unnest(ARRAY['creative_director','editorial_director','intelligence_director','publishing_agent']) AS s(slug)
+     UNION ALL
+     SELECT 'ai_chats', count(*)::int FROM brand_memory_entries
+     WHERE is_current AND status = 'approved' AND visibility = 'restricted_roles' AND 'ai_chats' = ANY (allowed_agent_slugs)`)).rows as Array<{ slug: string; n: number }>;
   return { ...r, perAgent: Object.fromEntries(per.map((p) => [p.slug, p.n])) as Record<string, number> };
 }

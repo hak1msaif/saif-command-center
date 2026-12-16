@@ -14,7 +14,8 @@ export const CATEGORIES = [
   "story_restriction", "forbidden_topic", "brand_decision", "strategy", "operating_model", "other",
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
-export const AGENT_SLUGS = ["creative_director", "editorial_director", "intelligence_director", "publishing_agent"] as const;
+/** Who can be given an entry. "ai_chats" = Hakim's own Claude/ChatGPT chats through MCP; only entries ticked for it reach them. */
+export const AGENT_SLUGS = ["creative_director", "editorial_director", "intelligence_director", "publishing_agent", "ai_chats"] as const;
 
 export interface Section { title: string; body: string; flaggedPrivate: boolean }
 

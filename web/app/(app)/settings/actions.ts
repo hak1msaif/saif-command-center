@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { db } from "../../../lib/db";
 import { requireUser } from "../../../lib/session";
 import type { Goals } from "../../../lib/data/settings";
+import { revokeConnection } from "../../../../src/mcp/oauth";
 
 export async function saveGoals(form: FormData): Promise<void> {
   const user = await requireUser("owner");
@@ -20,4 +21,14 @@ export async function saveGoals(form: FormData): Promise<void> {
   await db().query("INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id, detail) VALUES ($1, 'settings_updated', 'app_settings', 'follower_goals', $2)", [user.id, JSON.stringify(goals)]);
   revalidatePath("/", "layout");
   redirect("/settings?saved=1#goals");
+}
+
+export async function disconnectChat(form: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const id = String(form.get("id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) redirect("/settings#ai-chats");
+  await revokeConnection(db(), user, id);
+  await db().query("INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id) VALUES ($1, 'mcp_connection_disconnected', 'mcp_grant', $2)", [user.id, id]);
+  revalidatePath("/settings");
+  redirect("/settings?disconnected=1#ai-chats");
 }
