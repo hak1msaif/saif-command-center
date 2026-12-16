@@ -8,6 +8,7 @@
  *   tiktok     every 6 h (once signed in)
  *   youtube    every 6 h (once signed in); daily Analytics for newest 10 over 28 days
  *   studio     outbox every 2 min, polling fallback every 15 min; only when STUDIO_BASE_URL + STUDIO_OUTBOUND_SECRET are set
+ *   agents     every 2 min while tasks are queued (src/agents/runner.ts); results wait for the owner, nothing is published
  */
 import pg from "pg";
 import { describe } from "../src/connectors/http.ts";
@@ -23,6 +24,9 @@ import { detectDataQuality } from "../src/quality/detect.ts";
 import { cacheThumbnails } from "../src/media/thumbnails.ts";
 import { studioFromEnv } from "../src/studio/client.ts";
 import { drainOutbox, reconcileJobs } from "../src/studio/outbox.ts";
+import { hasAgentWork, runAgentTasks } from "../src/agents/runner.ts";
+import { AnthropicProvider } from "../src/agents/providers/anthropic.ts";
+import type { AgentProvider } from "../src/agents/provider.ts";
 
 const env = process.env;
 if (!env.DATABASE_URL) throw new Error("DATABASE_URL is required");
@@ -90,6 +94,12 @@ export function failuresOf(x: unknown, acc: string[] = []): string[] {
   return acc;
 }
 
+// Model providers the worker can call. Only Claude is wired up so far; tasks for other providers are blocked with
+// "Not connected" rather than pretending to run.
+const providers: Partial<Record<AgentProvider["name"], AgentProvider>> = env.ANTHROPIC_API_KEY ? { anthropic: new AnthropicProvider(env.ANTHROPIC_API_KEY) } : {};
+const agents = async (db: pg.PoolClient, now: Date) =>
+  (await hasAgentWork(db, now)) ? runAgentTasks(db, { providers, now, limit: 2, monthlyCapUsd: Number(env.AI_MONTHLY_CAP_USD) || 25 }) : "idle";
+
 const JOBS: Job[] = [
   { name: "instagram:hourly", everyMin: 60, lockId: 7101, run: instagram(50, 25) },
   // Daily deep pass: newest 200 with insights + per-UTC-day account totals (and follower/non-follower splits) for 30 days.
@@ -109,6 +119,9 @@ const JOBS: Job[] = [
   // was missed. Skipped until Studio is configured.
   { name: "studio:outbox", everyMin: 2, lockId: 7601, run: (db) => { const c = studioFromEnv(); return c ? drainOutbox(db, c, { limit: 20 }) : null; } },
   { name: "studio:reconcile", everyMin: 15, lockId: 7602, run: (db) => { const c = studioFromEnv(); return c ? reconcileJobs(db, c, { limit: 10 }) : null; } },
+  // Agent tasks: at most 2 model calls per pass, each bounded by its task's timeout. Idle passes are logged as skipped; a new
+  // task from the dashboard writes a "sync requested" row so it starts within a minute.
+  { name: "agents", everyMin: 2, lockId: 7701, run: agents },
 ];
 
 /** Whether a job is due. Runs are persisted in system_logs so restarts don't re-run everything; a job that was
@@ -155,7 +168,7 @@ async function tick() {
         const p = job.run(db, new Date());
         if (p === null) { await log("info", "job skipped", { job: job.name, reason: "not configured" }); continue; }
         const result = await p;
-        if (result === "not connected") await log("info", "job skipped", { job: job.name, reason: "not connected" });
+        if (result === "not connected" || result === "idle") await log("info", "job skipped", { job: job.name, reason: result === "idle" ? "nothing to do" : "not connected" });
         else {
           // outcome: success = every item worked; partial = the job ran but some items failed (see errors).
           const failures = failuresOf(result);

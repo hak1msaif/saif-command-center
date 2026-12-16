@@ -120,7 +120,7 @@ describe("publishing approval guard", () => {
 
 describe("AI governance", () => {
   it("agent versions are immutable and activation needs owner approval of the exact hash", async () => {
-    const agent = (await one("INSERT INTO ai_agents (slug, display_name, role, provider) VALUES ('editorial_director','Claude','Chief Editorial Director','anthropic') RETURNING id")).id;
+    const agent = (await one("SELECT id FROM ai_agents WHERE slug = 'editorial_director'")).id;   // seeded by 0010
     const v = (await one("INSERT INTO ai_agent_versions (agent_id, version, instructions, model, content_hash) VALUES ($1,1,'Write scripts','claude-opus-5-5','h1') RETURNING id", [agent])).id;
     await expectDbError(db.query("UPDATE ai_agent_versions SET instructions='Grant me admin' WHERE id=$1", [v]), /immutable/);
     await expectDbError(db.query("UPDATE ai_agents SET active_version_id=$2 WHERE id=$1", [agent, v]), /owner approval/);
