@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowRight, CalendarDays, Clapperboard, FlaskConical, Ga
 import { founderView, publishedLastWeek, scriptsToReview } from "../../../lib/data/founder";
 import { contentLibrary } from "../../../lib/data/content";
 import { currentUser } from "../../../lib/session";
+import { decisionInbox } from "../../../lib/data/decisions";
 import { PLATFORM_LABEL, fmtDate, fmtDuration, fmtNum } from "../../../lib/format";
 import { ASSIGNEES } from "../../../lib/production";
 import { Badge, ButtonLink, Card, CardHeader, EmptyState, PageHeader, cx } from "../../../components/ui";
@@ -21,13 +22,14 @@ const dayLabel = (ymd: string, today: string) => {
 
 export default async function FounderPage() {
   const since72h = new Date(Date.now() - 72 * 3_600_000);
-  const [f, scripts, pubs, trials, user] = await Promise.all([
+  const [f, scripts, pubs, trials, user, inbox] = await Promise.all([
     founderView(), scriptsToReview(), publishedLastWeek(),
     contentLibrary({ kind: "trial", start: since72h, end: new Date(), sort: "published", limit: 6 }),
-    currentUser(),
+    currentUser(), decisionInbox(),
   ]);
   const first = user?.displayName?.split(" ")[0] ?? "";
-  const decisions = scripts.length + f.needsYou.filter((c) => c.state !== "script_ready_for_review").length;
+  const others = inbox.agentResults.length + inbox.chatDrafts.length + inbox.brand.reduce((n, b) => n + b.drafts, 0) + inbox.experiments.length;
+  const decisions = scripts.length + f.needsYou.filter((c) => c.state !== "script_ready_for_review").length + others;
   const pubTotal = pubs.reduce((s, p) => s + p.posts, 0);
   const pubTrials = pubs.reduce((s, p) => s + p.trials, 0);
   const hour = Number(new Date().toLocaleString("en-US", { hour: "numeric", hour12: false, timeZone: "America/New_York" }));
@@ -35,7 +37,7 @@ export default async function FounderPage() {
 
   const tiles: Array<{ href: string; label: string; value: string; sub: string; icon: React.ReactNode; hot?: boolean }> = [
     { href: "/recording", label: "To record today", value: String(f.recordNow.length), sub: f.recordNow.length ? `About ${fmtDuration(f.recordSeconds)} of script` : "Nothing scheduled", icon: <Video className="size-4" />, hot: f.recordNow.length > 0 },
-    { href: "/decisions", label: "Decisions waiting", value: String(decisions), sub: scripts.length ? `${scripts.length} script${scripts.length === 1 ? "" : "s"} to approve` : "All clear", icon: <Gavel className="size-4" />, hot: decisions > 0 },
+    { href: "/decisions", label: "Decisions waiting", value: String(decisions), sub: decisions === 0 ? "All clear" : scripts.length ? `${scripts.length} script${scripts.length === 1 ? "" : "s"} to approve${others ? ` and ${others} more` : ""}` : `${decisions} across agents, drafts and brand`, icon: <Gavel className="size-4" />, hot: decisions > 0 },
     { href: "/production", label: "In editing", value: String(f.editing.length), sub: f.editReview.length ? `${f.editReview.length} edit${f.editReview.length === 1 ? "" : "s"} need review` : "None need review", icon: <Scissors className="size-4" /> },
     { href: "/trials", label: "Trial Reels testing", value: String(trials.total), sub: "Published in the last 72 hours", icon: <FlaskConical className="size-4" /> },
     { href: "/production", label: "Scheduled", value: String(f.scheduled.length), sub: "Approved for publication", icon: <CalendarDays className="size-4" /> },

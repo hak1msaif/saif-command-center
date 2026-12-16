@@ -9,10 +9,10 @@ import { Field, areaCls, inputCls } from "../../../components/production";
 import { MODEL_PRICES } from "../../../../src/agents/provider";
 import { DEFAULT_INSTRUCTIONS } from "../../../../src/agents/handlers";
 import { pendingProposals } from "../../../../src/mcp/tools";
-import { clientApp } from "../../../../src/mcp/oauth";
 import { db } from "../../../lib/db";
 import { approveVersion, cancelAgentTask, decideAgentResult, decideChatDraft, requestScriptDraft, retryAgentTask, saveAgentVersion, toggleAgent } from "./actions";
 import { Conversations } from "./Conversations";
+import { ChatDrafts, DraftView } from "../../../components/decisions";
 
 export const metadata = { title: "AI War Room" };
 type SP = Promise<Record<string, string | undefined>>;
@@ -59,7 +59,7 @@ export default async function AgentsPage({ searchParams }: { searchParams: SP })
         {overview.agents.map((a) => <AgentCard key={a.slug} a={a} isOwner={isOwner} month={overview.monthByProvider[a.provider] ?? 0} back={back} />)}
       </ul>
 
-      {chatDrafts.length > 0 && <ChatDrafts drafts={chatDrafts} />}
+      {chatDrafts.length > 0 && <ChatDrafts drafts={chatDrafts} back="/agents" />}
 
       <Conversations initial={threads} initialStamp={stamp} isOwner={isOwner} active={sp.thread}
         agents={overview.agents.filter((a) => ORG.includes(a.slug)).map((a) => ({ slug: a.slug, name: a.name, on: agentState(a)[0] === "On" }))} />
@@ -192,57 +192,7 @@ function TaskCard({ t, isOwner, canAct, back }: { t: TaskRow; isOwner: boolean; 
   );
 }
 
-function DraftView({ d, open }: { d: Record<string, unknown>; open: boolean }) {
-  const hooks = Array.isArray(d.hooks) ? (d.hooks as Array<{ label: string; text: string }>) : [];
-  const captions = (d.captions ?? {}) as Record<string, string>;
-  const row = (k: string, v: unknown) => (v ? <div><dt className="text-faint">{k}</dt><dd className="whitespace-pre-wrap text-muted">{String(v)}</dd></div> : null);
-  return (
-    <details className="mt-2" open={open}>
-      <summary className="cursor-pointer text-xs text-muted hover:text-ink">Draft: {String(d.title ?? "")}{d.estimated_seconds ? ` (~${d.estimated_seconds}s)` : ""}</summary>
-      <div className="mt-2 space-y-2 rounded-lg bg-black/30 p-3 text-xs">
-        {d.notes_for_owner ? <Notice tone="warn">{String(d.notes_for_owner)}</Notice> : null}
-        <div><p className="text-faint">Hooks</p><ul className="mt-0.5 space-y-0.5">{hooks.map((h) => <li key={h.label} className="text-ink"><span className="font-mono text-faint">{h.label}</span> {h.text}</li>)}</ul></div>
-        <div><p className="text-faint">Script</p><pre className="mt-0.5 whitespace-pre-wrap font-sans leading-relaxed text-ink">{String(d.body ?? "")}</pre></div>
-        <dl className="grid gap-2 sm:grid-cols-2">
-          {row("Visual hook", d.visual_hook)}{row("On-screen text", d.on_screen_text)}{row("B-roll", d.broll)}{row("Delivery", d.delivery_notes)}{row("Call to action", d.cta)}
-          {row("Instagram caption", captions.instagram)}{row("TikTok caption", captions.tiktok)}{row("YouTube caption", captions.youtube)}
-        </dl>
-      </div>
-    </details>
-  );
-}
 
 const ORG = ["creative_director", "editorial_director", "intelligence_director"];
 
-const AGENT_NAME: Record<string, string> = { all: "everyone", creative_director: "the Chief Creative Director", editorial_director: "the Editorial Director", intelligence_director: "the Chief Intelligence Officer" };
 
-/** Drafts from Hakim's own AI chats (MCP connector). Nothing happens until he accepts one. */
-function ChatDrafts({ drafts }: { drafts: Awaited<ReturnType<typeof pendingProposals>> }) {
-  return (
-    <Card>
-      <div id="chat-drafts" />
-      <CardHeader title="Drafts from your AI chats" subtitle="Your connected Claude or ChatGPT chats sent these. Nothing is sent or saved until you accept it." />
-      <ul className="space-y-3">
-        {drafts.map((d) => (
-          <li key={d.id} className="rounded-lg border border-line p-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="accent">{d.kind === "war_room_message" ? `Message to ${AGENT_NAME[d.payload.to] ?? d.payload.to}` : `Script draft for ${d.payload.code}`}</Badge>
-              <span className="text-faint">from {clientApp(d.redirectUris)} · {fmtDate(d.createdAt, true)}</span>
-            </div>
-            {d.kind === "script_draft" && <div className="mt-2 font-medium text-ink">{d.payload.title}</div>}
-            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-sidebar p-2 font-sans text-ink">{d.payload.body}</pre>
-            {d.kind === "script_draft" && d.payload.hooks?.length > 0 && (
-              <ul className="mt-2 list-disc pl-4 text-muted">{(d.payload.hooks as string[]).map((h, i) => <li key={i}>{h}</li>)}</ul>
-            )}
-            {d.payload.notes && <p className="mt-2 text-muted">Notes: {d.payload.notes}</p>}
-            <form action={decideChatDraft} className="mt-3 flex gap-2">
-              <input type="hidden" name="id" value={d.id} />
-              <button name="answer" value="approve" className={buttonCls("primary")}><Check className="size-3.5" />{d.kind === "war_room_message" ? "Send it" : "Save as a new script version"}</button>
-              <button name="answer" value="reject" className={buttonCls("secondary")}><X className="size-3.5" />Reject</button>
-            </form>
-          </li>
-        ))}
-      </ul>
-    </Card>
-  );
-}
