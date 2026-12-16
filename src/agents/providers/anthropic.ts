@@ -11,7 +11,7 @@ export class AnthropicProvider implements AgentProvider {
   private client: Anthropic;
 
   constructor(apiKey: string, fetchImpl?: typeof fetch) {
-    this.client = new Anthropic({ apiKey, maxRetries: 0, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
+    this.client = new Anthropic({ apiKey: apiKey.trim(), maxRetries: 0, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
   }
 
   async complete(req: ModelRequest): Promise<ModelResult> {
@@ -54,7 +54,7 @@ export function classify(e: unknown): ProviderError {
   if (e instanceof Anthropic.APIConnectionTimeoutError) return new ProviderError("Claude didn't answer within the task's time limit", "retry");
   if (e instanceof Anthropic.APIConnectionError) return new ProviderError("Couldn't reach the Claude API", "retry");
   if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) {
-    return new ProviderError("The Anthropic API key was refused; replace ANTHROPIC_API_KEY, then retry", "blocked");
+    return new ProviderError(`The Anthropic API key was refused (${e.status}: ${apiDetail(e)}); replace ANTHROPIC_API_KEY, then retry`, "blocked");
   }
   if (e instanceof Anthropic.PaymentRequiredError || (e instanceof Anthropic.BadRequestError && /credit balance|billing/i.test(`${e.message} ${JSON.stringify(e.error ?? {})}`))) {
     return new ProviderError("The Anthropic account has no credits; add credits in the Claude Console, then retry", "blocked");
@@ -63,4 +63,10 @@ export function classify(e: unknown): ProviderError {
   if (e instanceof Anthropic.InternalServerError) return new ProviderError(`Claude API error ${e.status}; will retry`, "retry");
   if (e instanceof Anthropic.APIError) return new ProviderError(`Claude API refused the request (${e.status}): ${String(e.message).slice(0, 300)}`, "fatal");
   return new ProviderError(`Unexpected error: ${String((e as Error)?.message ?? e).slice(0, 300)}`, "fatal");
+}
+
+/** The API's own error text, for diagnosis. Anything that looks like a key is masked. */
+function apiDetail(e: InstanceType<typeof Anthropic.APIError>): string {
+  const body = e.error as { error?: { message?: string } } | undefined;
+  return String(body?.error?.message ?? e.message).replace(/(sk|xai)-[A-Za-z0-9_-]{6,}/g, "[key]").slice(0, 200);
 }

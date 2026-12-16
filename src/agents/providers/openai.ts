@@ -11,7 +11,7 @@ export class OpenAICompatibleProvider implements AgentProvider {
 
   constructor(readonly name: "openai" | "xai", apiKey: string, fetchImpl?: typeof fetch) {
     this.client = new OpenAI({
-      apiKey, maxRetries: 0,
+      apiKey: apiKey.trim(), maxRetries: 0,
       ...(name === "xai" ? { baseURL: "https://api.x.ai/v1" } : {}),
       ...(fetchImpl ? { fetch: fetchImpl } : {}),
     });
@@ -67,13 +67,16 @@ export function classifyOpenAI(e: unknown, provider: "openai" | "xai"): Provider
   if (e instanceof OpenAI.APIConnectionError) return new ProviderError(`Couldn't reach the ${who} API`, "retry");
   if (e instanceof OpenAI.AuthenticationError || e instanceof OpenAI.PermissionDeniedError) {
     if (/credit|spending limit|billing|quota/i.test(detail)) return new ProviderError(`The ${who} account has no credits or hit its spending limit; add credits or raise the limit, then retry`, "blocked");
-    return new ProviderError(`The ${who} API key was refused; replace ${provider === "xai" ? "XAI_API_KEY" : "OPENAI_API_KEY"}, then retry`, "blocked");
+    return new ProviderError(`The ${who} API key was refused (${e.status}: ${masked(e.message)}); replace ${provider === "xai" ? "XAI_API_KEY" : "OPENAI_API_KEY"}, then retry`, "blocked");
   }
   if (e instanceof OpenAI.RateLimitError) {
     if (/insufficient_quota|credit|spending limit|billing|exceeded your current quota/i.test(detail)) {
       return new ProviderError(`The ${who} account has no credits or hit its spending limit; add credits or raise the limit, then retry`, "blocked");
     }
     return new ProviderError(`${who} API rate limit; will retry`, "retry");
+  }
+  if (e instanceof OpenAI.BadRequestError && /api key/i.test(detail)) {
+    return new ProviderError(`The ${who} API key was refused (${masked(e.message)}); replace ${provider === "xai" ? "XAI_API_KEY" : "OPENAI_API_KEY"}, then retry`, "blocked");
   }
   if (e instanceof OpenAI.NotFoundError) return new ProviderError(`${who} doesn't offer that model to this key; pick another model in the agent's setup`, "blocked");
   if (e instanceof OpenAI.InternalServerError) return new ProviderError(`${who} API error ${e.status}; will retry`, "retry");
@@ -83,3 +86,5 @@ export function classifyOpenAI(e: unknown, provider: "openai" | "xai"): Provider
   }
   return new ProviderError(`Unexpected error: ${String((e as Error)?.message ?? e).slice(0, 300)}`, "fatal");
 }
+
+const masked = (m: string) => String(m).replace(/(sk|xai)-[A-Za-z0-9_-]{6,}/g, "[key]").slice(0, 200);
