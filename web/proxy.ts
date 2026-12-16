@@ -6,13 +6,15 @@ const COOKIE = "saif_session";
 export function proxy(req: NextRequest) {
   if (!req.cookies.get(COOKIE)?.value) {
     const url = req.nextUrl.clone();
+    // The AI-chat consent page brings the owner back after signing in.
+    const next = req.nextUrl.pathname === "/oauth/authorize" ? `${req.nextUrl.pathname}${req.nextUrl.search}` : null;
     url.pathname = "/login";
-    url.search = "";
+    url.search = next ? `?next=${encodeURIComponent(next)}` : "";
     return NextResponse.redirect(url);
   }
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/((?!login|healthz|api/auth|api/studio/events|_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!login|healthz|api/auth|api/studio/events|api/mcp|api/oauth|\\.well-known|_next/static|_next/image|favicon.ico).*)"],
 };

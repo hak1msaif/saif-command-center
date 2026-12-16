@@ -3,6 +3,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { SESSION_COOKIE, login, logout } from "../../../src/auth/auth";
 import { db } from "../../lib/db";
+import { safeNext } from "../../lib/safe-next";
 
 export interface LoginState { error?: string; email?: string }
 
@@ -17,7 +18,7 @@ export async function signIn(_prev: LoginState, form: FormData): Promise<LoginSt
   (await cookies()).set(SESSION_COOKIE, r.token, {
     httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", expires: r.expiresAt,
   });
-  redirect("/founder");
+  redirect(safeNext(form.get("next")) ?? "/founder");
 }
 
 export async function signOut(): Promise<void> {

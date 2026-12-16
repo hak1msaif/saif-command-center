@@ -2,20 +2,27 @@ import { requireUser } from "../../../lib/session";
 import { getGoals } from "../../../lib/data/settings";
 import { TZ } from "../../../lib/format";
 import { Card, CardHeader, Notice, PageHeader, buttonCls } from "../../../components/ui";
-import { saveGoals } from "./actions";
+import { disconnectChat, saveGoals } from "./actions";
+import { db } from "../../../lib/db";
+import { mcpEndpoints } from "../../../lib/mcp";
+import { fmtDate } from "../../../lib/format";
+import { listConnections } from "../../../../src/mcp/oauth";
 
 export const metadata = { title: "Settings" };
 
 const LABEL = { combined: "Combined (all platforms)", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" } as const;
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string; disconnected?: string }> }) {
   const [user, { goals, saved }, sp] = await Promise.all([requireUser("viewer"), getGoals(), searchParams]);
   const owner = user.role === "owner";
+  const chats = owner ? await listConnections(db()) : [];
+  const mcpUrl = mcpEndpoints().resource;
   const input = "h-8 w-full rounded-lg border border-line bg-sidebar px-2 text-xs outline-none focus:border-accent disabled:opacity-60";
   return (
     <div className="max-w-4xl space-y-4">
       <PageHeader title="Settings" />
       {sp.saved && <Notice tone="good">Goals saved.</Notice>}
+      {sp.disconnected && <Notice tone="good">Disconnected. That chat can no longer reach the Command Center.</Notice>}
       <Card>
         <div id="goals" />
         <CardHeader title="Follower goals" subtitle={saved ? "Used by the Executive Overview and Growth Intelligence." : "Not saved yet: the dashboard uses a default 100,000 goal."} />
@@ -31,6 +38,38 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           {owner ? <button className={buttonCls("primary")}>Save goals</button> : <p className="text-xs text-muted">Only the owner can change goals.</p>}
         </form>
       </Card>
+      {owner && (
+        <Card>
+          <div id="ai-chats" />
+          <CardHeader title="AI chats (connector)" subtitle="Let your own Claude or ChatGPT chats read the Command Center. They can only read, and anything they draft waits for you in the AI War Room." />
+          <div className="space-y-3 text-xs">
+            <div>
+              <div className="text-faint">Connector URL</div>
+              <code className="mt-0.5 block break-all rounded-md border border-line bg-sidebar px-2 py-1.5 text-ink">{mcpUrl}</code>
+            </div>
+            <ul className="list-disc space-y-1 pl-4 text-muted">
+              <li><span className="text-ink">Claude:</span> Settings, Connectors, Add custom connector. Paste the URL, then sign in here and approve.</li>
+              <li><span className="text-ink">ChatGPT:</span> Settings, Apps and Connectors, turn on Developer mode, then Create. Paste the URL, choose OAuth, then sign in here and approve.</li>
+              <li>What they can read: content and scripts, creative briefs, War Room conversations, and only the brand knowledge you tick for &quot;Your AI chats&quot; on the Brand page. No metrics, keys, users or settings.</li>
+            </ul>
+            {chats.length === 0 ? <p className="text-muted">No chats connected.</p> : (
+              <ul className="divide-y divide-line rounded-lg border border-line">
+                {chats.map((c) => (
+                  <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div>
+                      <div className="font-medium text-ink">{c.app} <span className="font-normal text-muted">({c.clientName})</span></div>
+                      <div className="text-2xs text-faint">
+                        Connected {fmtDate(c.createdAt)} · last used {c.lastUsedAt ? fmtDate(c.lastUsedAt) : "never"} · {c.calls} calls · {c.scopes.includes("saif:propose") ? "read + drafts" : "read only"}
+                      </div>
+                    </div>
+                    <form action={disconnectChat}><input type="hidden" name="id" value={c.id} /><button className={buttonCls("secondary")}>Disconnect</button></form>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </Card>
+      )}
       <Card>
         <CardHeader title="Display" />
         <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">

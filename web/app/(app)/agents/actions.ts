@@ -9,6 +9,7 @@ import {
 } from "../../../../src/agents/queue";
 import type { Effort } from "../../../../src/agents/provider";
 import { ORG_AGENTS, sendOrgMessage, type OrgAgent } from "../../../../src/agents/org";
+import { decideProposal } from "../../../../src/mcp/tools";
 
 const isRedirect = (e: unknown) => String((e as { digest?: string })?.digest ?? "").startsWith("NEXT_REDIRECT");
 const backOf = (f: FormData) => {
@@ -135,4 +136,19 @@ export async function sendMessage(f: FormData): Promise<void> {
   });
   revalidatePath("/agents");
   redirect(`/agents?sent=${r.tasks.length}&thread=${r.threadId}#t-${r.threadId}`);
+}
+
+/** Hakim accepts or rejects a draft one of his AI chats submitted through the connector. */
+export async function decideChatDraft(f: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const id = String(f.get("id") ?? "");
+  const approve = f.get("answer") === "approve";
+  const note = await run("/agents", async (c) => {
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw Object.assign(new Error("Draft not found"), { code: "P0001" });
+    const n = await decideProposal(c, user, id, approve);
+    if (approve) await nudgeWorker(c);
+    return n;
+  });
+  revalidatePath("/agents");
+  redirect(`/agents?decided=${encodeURIComponent(note)}#chat-drafts`);
 }

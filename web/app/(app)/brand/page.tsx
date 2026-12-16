@@ -14,6 +14,7 @@ type SP = Promise<Record<string, string | undefined>>;
 const AGENT_LABEL: Record<string, string> = {
   creative_director: "Chief Creative Director (ChatGPT)", editorial_director: "Editorial Director (Claude)",
   intelligence_director: "Chief Intelligence Officer (GrokBot)", publishing_agent: "Publishing Agent",
+  ai_chats: "Your AI chats (Claude/ChatGPT connector)",
 };
 const label = (c: string) => c.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase());
 const VIEWS: Array<[BrandView, string]> = [["review", "Waiting for review"], ["agents", "Approved for agents"], ["private", "Private"], ["retired", "Retired"]];
