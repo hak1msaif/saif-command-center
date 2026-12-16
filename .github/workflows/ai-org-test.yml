@@ -1,0 +1,49 @@
+# Controlled AI-organization test: real provider keys, throwaway Postgres, made-up data, spend capped at $2 per provider.
+# Nothing touches production and nothing is published. Runs on demand, or when .github/ai-org-test/run.json changes.
+name: AI organization test
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/ai-org-test/run.json"]
+permissions:
+  contents: read
+concurrency: { group: ai-org-test, cancel-in-progress: false }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: saif
+          POSTGRES_PASSWORD: saif_dev
+          POSTGRES_DB: saif_ai_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U saif" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://saif:saif_dev@localhost:5432/saif_ai_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run db:migrate
+      - name: Run the test
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: npx tsx scripts/ai-org-test.ts report.md
+      - name: Report
+        if: always()
+        run: test -f report.md && cat report.md >> "$GITHUB_STEP_SUMMARY" || echo "No report" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai-org-test-report
+          path: report.md
+          if-no-files-found: ignore

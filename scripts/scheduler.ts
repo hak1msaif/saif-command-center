@@ -26,6 +26,7 @@ import { studioFromEnv } from "../src/studio/client.ts";
 import { drainOutbox, reconcileJobs } from "../src/studio/outbox.ts";
 import { hasAgentWork, runAgentTasks } from "../src/agents/runner.ts";
 import { AnthropicProvider } from "../src/agents/providers/anthropic.ts";
+import { OpenAICompatibleProvider } from "../src/agents/providers/openai.ts";
 import type { AgentProvider } from "../src/agents/provider.ts";
 
 const env = process.env;
@@ -94,9 +95,13 @@ export function failuresOf(x: unknown, acc: string[] = []): string[] {
   return acc;
 }
 
-// Model providers the worker can call. Only Claude is wired up so far; tasks for other providers are blocked with
+// Model providers the worker can call, one per key that is set. A task for a provider without a key is blocked with
 // "Not connected" rather than pretending to run.
-const providers: Partial<Record<AgentProvider["name"], AgentProvider>> = env.ANTHROPIC_API_KEY ? { anthropic: new AnthropicProvider(env.ANTHROPIC_API_KEY) } : {};
+const providers: Partial<Record<AgentProvider["name"], AgentProvider>> = {
+  ...(env.ANTHROPIC_API_KEY ? { anthropic: new AnthropicProvider(env.ANTHROPIC_API_KEY) } : {}),
+  ...(env.OPENAI_API_KEY ? { openai: new OpenAICompatibleProvider("openai", env.OPENAI_API_KEY) } : {}),
+  ...(env.XAI_API_KEY ? { xai: new OpenAICompatibleProvider("xai", env.XAI_API_KEY) } : {}),
+};
 const agents = async (db: pg.PoolClient, now: Date) =>
   (await hasAgentWork(db, now)) ? runAgentTasks(db, { providers, now, limit: 2, monthlyCapUsd: Number(env.AI_MONTHLY_CAP_USD) || 25 }) : "idle";
 

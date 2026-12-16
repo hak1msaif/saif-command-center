@@ -50,10 +50,23 @@ export const MODEL_PRICES: Record<string, { provider: AgentProvider["name"]; inp
   "claude-opus-5-5": { provider: "anthropic", input: 4, output: 20, label: "Claude Opus 5.5" },
   "claude-sonnet-5-5": { provider: "anthropic", input: 2, output: 10, label: "Claude Sonnet 5.5" },
   "claude-haiku-5-5": { provider: "anthropic", input: 0.1, output: 0.5, label: "Claude Haiku 5.5" },
+  // OpenAI standard tier (developers.openai.com/api/docs/pricing, checked 2026-12-15).
+  "gpt-6.3-astra": { provider: "openai", input: 8, output: 40, label: "GPT-6.3 Astra" },
+  "gpt-6.2-sol": { provider: "openai", input: 2, output: 10, label: "GPT-6.2 Sol" },
+  "gpt-6.1-terra": { provider: "openai", input: 1, output: 5, label: "GPT-6.1 Terra" },
+  // xAI (docs.x.ai; $2 / $6 per million tokens, checked 2026-12-15).
+  "grok-4.7": { provider: "xai", input: 2, output: 6, label: "Grok 4.7" },
 };
 
-export function costOf(model: string, inputTokens: number, outputTokens: number): number {
-  // An unknown answering model (e.g. a fallback) is charged at the most expensive listed rate so budgets never under-count.
-  const p = MODEL_PRICES[model] ?? { input: 4, output: 20 };
+/** Price of the model that answered: exact id, else a dated variant of a listed id, else the requested model, else the
+ *  most expensive listed rate, so budgets never under-count. */
+export function priceOf(model: string, requested?: string): { input: number; output: number } {
+  const known = MODEL_PRICES[model] ?? Object.entries(MODEL_PRICES).find(([id]) => model.startsWith(`${id}-`))?.[1] ?? (requested ? MODEL_PRICES[requested] : undefined);
+  if (known) return known;
+  return Object.values(MODEL_PRICES).reduce((a, b) => (b.output > a.output ? b : a));
+}
+
+export function costOf(model: string, inputTokens: number, outputTokens: number, requested?: string): number {
+  const p = priceOf(model, requested);
   return Math.round(((inputTokens * p.input + outputTokens * p.output) / 1_000_000) * 1e6) / 1e6;
 }

@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { Bot, Check, ListTodo, Power, RotateCcw, X } from "lucide-react";
-import { agentsOverview, agentTasks, draftableContent, PROVIDER_LABEL, taskCounts, type AgentRow, type TaskRow, type TaskView } from "../../../lib/data/agents";
+import { Bot, Check, ListTodo, MessagesSquare, Power, RotateCcw, Send, X } from "lucide-react";
+import { agentsOverview, agentTasks, agentThreads, draftableContent, PROVIDER_LABEL, taskCounts, type AgentRow, type TaskRow, type TaskView, type ThreadRow } from "../../../lib/data/agents";
 import { currentUser } from "../../../lib/session";
 import { fmtDate } from "../../../lib/format";
 import { STATE_LABEL, type ContentState } from "../../../lib/production";
@@ -8,7 +8,7 @@ import { Badge, Card, CardHeader, EmptyState, Notice, PageHeader, buttonCls, cx,
 import { Field, areaCls, inputCls } from "../../../components/production";
 import { MODEL_PRICES } from "../../../../src/agents/provider";
 import { DEFAULT_INSTRUCTIONS } from "../../../../src/agents/handlers";
-import { approveVersion, cancelAgentTask, decideAgentResult, requestScriptDraft, retryAgentTask, saveAgentVersion, toggleAgent } from "./actions";
+import { approveVersion, cancelAgentTask, decideAgentResult, requestScriptDraft, retryAgentTask, saveAgentVersion, sendMessage, toggleAgent } from "./actions";
 
 export const metadata = { title: "AI War Room" };
 type SP = Promise<Record<string, string | undefined>>;
@@ -32,7 +32,7 @@ function agentState(a: AgentRow): [string, Tone, string] {
 export default async function AgentsPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
   const view: TaskView = sp.view === "done" ? "done" : "open";
-  const [user, overview, tasks, counts, contents] = await Promise.all([currentUser(), agentsOverview(), agentTasks(view), taskCounts(), draftableContent()]);
+  const [user, overview, tasks, counts, contents, threads] = await Promise.all([currentUser(), agentsOverview(), agentTasks(view), taskCounts(), draftableContent(), agentThreads()]);
   const isOwner = user?.role === "owner";
   const canAssign = isOwner || user?.role === "admin";
   const editorial = overview.agents.find((a) => a.slug === "editorial_director");
@@ -49,10 +49,13 @@ export default async function AgentsPage({ searchParams }: { searchParams: SP })
       {sp.decided && <Notice tone="good">{sp.decided}.</Notice>}
       {sp.retried && <Notice tone="good">Queued again with a fresh set of attempts.</Notice>}
       {sp.cancelled && <Notice tone="good">Task cancelled.</Notice>}
+      {sp.sent && <Notice tone="good">Message sent to {sp.sent === "1" ? "the agent" : `${sp.sent} agents`}. Replies appear in the conversation within a few minutes.</Notice>}
 
       <ul className="grid gap-3 lg:grid-cols-2">
         {overview.agents.map((a) => <AgentCard key={a.slug} a={a} isOwner={isOwner} month={overview.monthByProvider[a.provider] ?? 0} back={back} />)}
       </ul>
+
+      <Conversations threads={threads} agents={overview.agents} isOwner={isOwner} active={sp.thread} />
 
       {canAssign && editorial && (
         <Card>
@@ -168,7 +171,7 @@ function TaskCard({ t, isOwner, canAct, back }: { t: TaskRow; isOwner: boolean; 
         )}
       </div>
       {t.output && t.kind === "script_draft" && <DraftView d={t.output} open={t.status === "awaiting_approval"} />}
-      {t.status === "awaiting_approval" && (
+      {t.status === "awaiting_approval" && t.kind === "script_draft" && (
         isOwner ? (
           <form action={decideAgentResult} className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2 text-xs">
             <input type="hidden" name="id" value={t.id} /><input type="hidden" name="sha" value={t.outputSha ?? ""} /><input type="hidden" name="back" value={back} />
@@ -199,5 +202,75 @@ function DraftView({ d, open }: { d: Record<string, unknown>; open: boolean }) {
         </dl>
       </div>
     </details>
+  );
+}
+
+const ORG = ["creative_director", "editorial_director", "intelligence_director"];
+
+function Conversations({ threads, agents, isOwner, active }: { threads: ThreadRow[]; agents: AgentRow[]; isOwner: boolean; active?: string }) {
+  const org = agents.filter((a) => ORG.includes(a.slug));
+  const notOn = org.filter((a) => agentState(a)[0] !== "On").map((a) => a.name);
+  return (
+    <Card>
+      <CardHeader title={<span className="flex items-center gap-2"><MessagesSquare className="size-4" /> Conversations</span>}
+        subtitle="Write to one agent or to the whole organization. The Chief Creative Director can hand focused pieces of work to the other two; their reports come back to it, and it sends you one combined answer. Agents advise only: nothing here creates content, assigns production work or publishes." />
+      {isOwner && (
+        <form action={sendMessage} className="grid gap-2 sm:grid-cols-[14rem_1fr]">
+          <input type="hidden" name="back" value="/agents" />
+          <Field label="To"><select name="to" defaultValue="creative_director" className={inputCls}>
+            <option value="all">Everyone (each agent answers)</option>{org.map((a) => <option key={a.slug} value={a.slug}>{a.name}</option>)}
+          </select></Field>
+          <Field label="Conversation title (optional)"><input name="title" maxLength={200} placeholder="e.g. Ideas for January" className={inputCls} /></Field>
+          <Field label="Message" className="sm:col-span-2"><textarea name="body" required rows={3} maxLength={8000} className={areaCls} /></Field>
+          <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
+            <button className={buttonCls("primary")}><Send className="size-4" /> Send</button>
+            <label className="flex items-center gap-1 text-2xs text-faint"><input type="checkbox" name="test" value="1" /> Mark as a test (non-sensitive data)</label>
+            {notOn.length > 0 && <span className="text-2xs text-faint">Not running yet: {notOn.join(", ")}. Their part waits and says why.</span>}
+          </div>
+        </form>
+      )}
+      {threads.length === 0 ? <p className="mt-3 text-sm text-muted">No conversations yet.</p> : (
+        <ul className="mt-3 space-y-2">
+          {threads.map((t) => (
+            <li key={t.id} id={`t-${t.id}`} className="rounded-lg bg-white/[0.03] ring-1 ring-white/5">
+              <details open={active === t.id || threads[0]?.id === t.id}>
+                <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-sm">
+                  <span className="font-medium text-ink">{t.title}</span>
+                  {t.isTest && <Badge>Test</Badge>}
+                  {t.open > 0 && <Badge tone="info" dot>{t.open} in progress</Badge>}
+                  <span className="text-2xs text-faint">{t.messages.length} messages · {usd(t.costUsd)} · {fmtDate(t.createdAt, true)}</span>
+                </summary>
+                <ol className="space-y-2 px-3 pb-3">
+                  {t.messages.map((m) => (
+                    <li key={m.id} className={cx("rounded-lg p-2 text-xs ring-1 ring-inset", m.fromAgent ? "bg-black/20 ring-white/5" : "bg-accent/5 ring-accent/20")}>
+                      <p className="flex flex-wrap items-center gap-1.5 text-2xs text-faint">
+                        <span className="font-medium text-muted">{m.from}</span> to <span className="text-muted">{m.to}</span>
+                        <Badge>{m.type}</Badge>{m.taskCode && <span className="font-mono">{m.taskCode}</span>}<span>{fmtDate(m.createdAt, true)}</span>
+                      </p>
+                      {m.title && <p className="mt-1 font-medium text-ink">{m.title}</p>}
+                      <p className="mt-1 whitespace-pre-wrap leading-relaxed text-ink">{m.body}</p>
+                      {m.deliverable && (
+                        <details className="mt-1"><summary className="cursor-pointer text-muted hover:text-ink">{m.deliverableTitle ?? "Deliverable"}</summary>
+                          <pre className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-black/30 p-2 font-sans text-xs leading-relaxed text-muted">{m.deliverable}</pre></details>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+                {isOwner && (
+                  <form action={sendMessage} className="flex flex-wrap items-end gap-2 border-t border-line px-3 py-2">
+                    <input type="hidden" name="back" value="/agents" /><input type="hidden" name="thread" value={t.id} />
+                    <select name="to" defaultValue="creative_director" aria-label="Reply to" className={cx(inputCls, "w-auto")}>
+                      <option value="all">Everyone</option>{org.map((a) => <option key={a.slug} value={a.slug}>{a.name}</option>)}
+                    </select>
+                    <textarea name="body" required rows={1} maxLength={8000} aria-label="Reply" placeholder="Reply in this conversation" className={cx(areaCls, "min-w-0 flex-1")} />
+                    <button className={buttonCls("secondary")}><Send className="size-3.5" /> Send</button>
+                  </form>
+                )}
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   );
 }

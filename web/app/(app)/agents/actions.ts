@@ -8,6 +8,7 @@ import {
   approveAgentVersion, cancelTask, createAgentVersion, createTask, decideTask, EFFORTS, retryTask, setAgentEnabled,
 } from "../../../../src/agents/queue";
 import type { Effort } from "../../../../src/agents/provider";
+import { ORG_AGENTS, sendOrgMessage, type OrgAgent } from "../../../../src/agents/org";
 
 const isRedirect = (e: unknown) => String((e as { digest?: string })?.digest ?? "").startsWith("NEXT_REDIRECT");
 const backOf = (f: FormData) => {
@@ -114,4 +115,24 @@ export async function decideAgentResult(f: FormData): Promise<void> {
   revalidatePath("/production");
   revalidatePath("/scripts");
   done(back, "decided", note);
+}
+
+/** Hakim writes to one agent or to the whole organization, in a new or an existing conversation. */
+export async function sendMessage(f: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const back = backOf(f);
+  const to = String(f.get("to") ?? "");
+  const r = await run(back, async (c) => {
+    const out = await sendOrgMessage(c, user, {
+      threadId: String(f.get("thread") ?? "") || null,
+      title: String(f.get("title") ?? "").slice(0, 200) || null,
+      to: to === "all" ? "all" : (ORG_AGENTS.includes(to as OrgAgent) ? to as OrgAgent : "all"),
+      body: String(f.get("body") ?? "").slice(0, 8000),
+      isTest: f.get("test") === "1",
+    });
+    await nudgeWorker(c);
+    return out;
+  });
+  revalidatePath("/agents");
+  redirect(`/agents?sent=${r.tasks.length}&thread=${r.threadId}#t-${r.threadId}`);
 }

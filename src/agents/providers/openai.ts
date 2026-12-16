@@ -1,0 +1,85 @@
+import OpenAI from "openai";
+import { costOf, ProviderError, type AgentProvider, type ModelRequest, type ModelResult } from "../provider.ts";
+
+/**
+ * ChatGPT (OpenAI) and Grok (xAI) through the official OpenAI SDK and the Responses API. xAI serves the same API at
+ * https://api.x.ai/v1, so one adapter covers both. Structured output uses text.format json_schema (strict on OpenAI).
+ * SDK retries are off: the task queue counts attempts and spend.
+ */
+export class OpenAICompatibleProvider implements AgentProvider {
+  private client: OpenAI;
+
+  constructor(readonly name: "openai" | "xai", apiKey: string, fetchImpl?: typeof fetch) {
+    this.client = new OpenAI({
+      apiKey, maxRetries: 0,
+      ...(name === "xai" ? { baseURL: "https://api.x.ai/v1" } : {}),
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    });
+  }
+
+  async complete(req: ModelRequest): Promise<ModelResult> {
+    let res;
+    try {
+      res = await this.client.responses.create(
+        {
+          model: req.model,
+          instructions: req.system,
+          input: req.prompt,
+          max_output_tokens: req.maxTokens,
+          store: false,
+          text: { format: { type: "json_schema", name: "result", schema: req.schema, ...(this.name === "openai" ? { strict: true } : {}) } },
+          // Grok picks its own reasoning depth; OpenAI takes the effort set on the agent's version.
+          ...(this.name === "openai" && req.effort ? { reasoning: { effort: req.effort } } : {}),
+        },
+        { timeout: req.timeoutMs },
+      );
+    } catch (e) {
+      throw classifyOpenAI(e, this.name);
+    }
+    const inputTokens = res.usage?.input_tokens ?? 0;
+    const outputTokens = res.usage?.output_tokens ?? 0;
+    const model = res.model || req.model;
+    const usage = { inputTokens, outputTokens, costUsd: costOf(model, inputTokens, outputTokens, req.model), model };
+    const label = this.name === "xai" ? "Grok" : "ChatGPT";
+    if (res.status === "incomplete") {
+      const why = res.incomplete_details?.reason;
+      throw new ProviderError(why === "max_output_tokens" ? "The answer was cut off at the token limit; raise the agent's max tokens" : `${label} stopped early (${why ?? "incomplete"})`, "fatal", usage);
+    }
+    const parts = res.output.flatMap((o) => (o.type === "message" ? o.content : []));
+    const refusal = parts.find((p) => p.type === "refusal");
+    if (refusal && refusal.type === "refusal") throw new ProviderError(`${label} declined this request`, "fatal", usage);
+    const text = res.output_text || parts.flatMap((p) => (p.type === "output_text" ? [p.text] : [])).join("");
+    let output: unknown;
+    try {
+      output = JSON.parse(text);
+    } catch {
+      throw new ProviderError(`${label}'s answer wasn't valid JSON`, "retry", usage);
+    }
+    return { output, stopReason: res.status ?? "completed", ...usage };
+  }
+}
+
+/** Sorts SDK errors into retry / blocked / fatal. Messages never include the key. */
+export function classifyOpenAI(e: unknown, provider: "openai" | "xai"): ProviderError {
+  const who = provider === "xai" ? "xAI" : "OpenAI";
+  const detail = e instanceof OpenAI.APIError ? `${e.message} ${JSON.stringify(e.error ?? {})} ${e.code ?? ""}` : "";
+  if (e instanceof OpenAI.APIConnectionTimeoutError) return new ProviderError(`${who} didn't answer within the task's time limit`, "retry");
+  if (e instanceof OpenAI.APIConnectionError) return new ProviderError(`Couldn't reach the ${who} API`, "retry");
+  if (e instanceof OpenAI.AuthenticationError || e instanceof OpenAI.PermissionDeniedError) {
+    if (/credit|spending limit|billing|quota/i.test(detail)) return new ProviderError(`The ${who} account has no credits or hit its spending limit; add credits or raise the limit, then retry`, "blocked");
+    return new ProviderError(`The ${who} API key was refused; replace ${provider === "xai" ? "XAI_API_KEY" : "OPENAI_API_KEY"}, then retry`, "blocked");
+  }
+  if (e instanceof OpenAI.RateLimitError) {
+    if (/insufficient_quota|credit|spending limit|billing|exceeded your current quota/i.test(detail)) {
+      return new ProviderError(`The ${who} account has no credits or hit its spending limit; add credits or raise the limit, then retry`, "blocked");
+    }
+    return new ProviderError(`${who} API rate limit; will retry`, "retry");
+  }
+  if (e instanceof OpenAI.NotFoundError) return new ProviderError(`${who} doesn't offer that model to this key; pick another model in the agent's setup`, "blocked");
+  if (e instanceof OpenAI.InternalServerError) return new ProviderError(`${who} API error ${e.status}; will retry`, "retry");
+  if (e instanceof OpenAI.APIError) {
+    if (/credit|spending limit|billing|quota/i.test(detail)) return new ProviderError(`The ${who} account has no credits or hit its spending limit; add credits or raise the limit, then retry`, "blocked");
+    return new ProviderError(`${who} API refused the request (${e.status}): ${String(e.message).slice(0, 300)}`, "fatal");
+  }
+  return new ProviderError(`Unexpected error: ${String((e as Error)?.message ?? e).slice(0, 300)}`, "fatal");
+}
