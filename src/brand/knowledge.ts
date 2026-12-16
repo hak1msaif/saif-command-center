@@ -18,6 +18,9 @@ export type Category = (typeof CATEGORIES)[number];
 export const AGENT_SLUGS = ["creative_director", "editorial_director", "intelligence_director", "publishing_agent", "ai_chats"] as const;
 
 export const AGENTS_ONLY = ["creative_director", "editorial_director", "intelligence_director", "publishing_agent"] as const;
+/** What "all agents" means in a document or preset: the three working agents. The Publishing Agent (not active yet) and
+ *  SAIF Studio never get the archive by a blanket phrase; the owner ticks them one entry at a time. */
+export const ACTIVE_AGENTS = ["creative_director", "editorial_director", "intelligence_director"] as const;
 export type Slug = (typeof AGENT_SLUGS)[number];
 
 export const AGENT_NAME: Record<Slug, string> = {
@@ -33,7 +36,7 @@ export interface Section { title: string; body: string; flaggedPrivate: boolean;
  *  shorthands mean the agents; the connected chats are only ever "Your AI chats". */
 const ALIASES: Record<string, Slug[] | "private" | "ignore"> = {};
 const alias = (target: Slug[] | "private" | "ignore", ...names: string[]) => { for (const n of names) ALIASES[n] = target; };
-alias([...AGENTS_ONLY], "all", "all agents", "every agent", "everyone", "all ai agents", "ai agents", "ai team", "ai organization", "ai org", "all departments");
+alias([...ACTIVE_AGENTS], "all", "all agents", "every agent", "everyone", "all ai agents", "ai agents", "ai team", "ai organization", "ai org", "all departments");
 alias("private", "private", "owner only", "owner", "hakim only", "founder only", "only hakim", "none", "no agents", "nobody", "no one", "do not share", "confidential", "restricted", "not shared");
 alias(["creative_director"], "creative director", "chief creative director", "ccd", "creative_director", "chatgpt", "chat gpt", "gpt", "openai");
 alias(["editorial_director"], "editorial director", "editorial", "editorial_director", "editorial team", "claude", "anthropic");
@@ -52,12 +55,22 @@ const norm = (t: string) => t.toLowerCase().replace(/[`*"'\u2018\u2019\u201c\u20
 function lookup(token: string): Slug[] | "private" | "ignore" | null {
   const t = norm(token);
   if (!t) return [];
+  // Any mention of an editor or SAIF Studio ("authorized editor when available") is noted, never granted.
+  if (/\b(?:editor|editors|studio)\b/.test(t) && !/\beditorial\b/.test(t)) return "ignore";
   return ALIASES[t] ?? ALIASES[t.replace(/\s+agent$/, "")] ?? ALIASES[t.replace(/s$/, "")] ?? null;
 }
 
 /** Reads one access value. Anything it can't read with certainty is "ambiguous", which the app treats as private. */
 export function parseAccess(value: string): Recommendation {
-  const v = value.replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]\([^)]*\)/g, " ").trim();
+  let v = value.replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]\([^)]*\)/g, " ").trim();
+  // "creative and editorial directors" = Creative Director + Editorial Director.
+  // Each ";" part is read on its own: "creative and editorial directors; authorized editor when available".
+  v = v.split(/\s*;\s*/).map((part) => {
+    const plural = part.match(/^(.*?)\s+(directors|officers)\s*$/i);
+    if (!plural || !/,|\band\b|&|\//i.test(plural[1]!)) return part;
+    const unit = plural[2]!.toLowerCase().replace(/s$/, "");
+    return plural[1]!.split(/\s*(?:,|\/|\+|&|\band\b)\s*/i).filter(Boolean).map((t) => (/\b(director|officer)$/i.test(t) ? t : `${t} ${unit}`)).join(", ");
+  }).join("; ");
   const except = norm(v).match(/^(?:all|all agents|everyone|every agent)\s+(?:except|but|apart from|other than)\s+(.+)$/);
   const split = (x: string) => x.split(/\s*(?:,|;|\/|\+|&|\band\b|\|)\s*/i).map((t) => t.trim()).filter(Boolean);
   const unknown: string[] = [];
@@ -82,7 +95,7 @@ export function parseAccess(value: string): Recommendation {
   if (except) {
     const { priv, agents: minus } = read(split(except[1]!));
     if (unknown.length || priv) return { status: "ambiguous", agents: [], note: `Couldn't read "${value.trim()}"; kept private` };
-    const agents = AGENTS_ONLY.filter((a) => !minus.has(a));
+    const agents = ACTIVE_AGENTS.filter((a) => !minus.has(a));
     return agents.length ? { status: "recommended", agents, note: `Recommended in the source: ${value.trim()}${skipped()}` } : { status: "private", agents: [], note: "The source excludes every agent" };
   }
   const { priv, agents } = read(split(v));
@@ -96,28 +109,48 @@ export function parseAccess(value: string): Recommendation {
   return { status: "recommended", agents: ordered, note: `Recommended in the source: ${value.trim()}${skipped()}` };
 }
 
-/** Finds the access line(s) in a section, removes them from the text, and decides the recommendation. */
-export function detectRecommendation(body: string, flaggedPrivate: boolean): { body: string; recommendation: Recommendation } {
+/** A line that marks the whole section private ("PRIVATE — DO NOT SHARE", "Owner only:", "**Confidential**"). */
+const PRIVATE_LINE = /^\s*(?:[-*>]\s*)?(?:\*\*|__)?\s*(?:private|confidential|owner[- ]only|do not share)\b(?![ \t]+[a-z])/im;
+
+/** Splits "Recommended access: all agents. Internal only." into the access value and the rest of the line. */
+function splitValue(v: string): { value: string; rest: string } {
+  const m = v.match(/^(.*?[^.\s])\.(?:\s+(.*))?$/);
+  if (!m) return { value: v, rest: "" };
+  return { value: m[1]!, rest: (m[2] ?? "").trim() };
+}
+
+/**
+ * Finds the access line(s) in a section and decides the recommendation. A cleanly read line is replaced by whatever
+ * followed the access value on it ("Internal only."), so no guidance is lost; an unreadable line is kept as it was.
+ * With an access line, only an explicit marker (in the title or a line of its own) counts as "the source says private".
+ * Without one, the older wording heuristic still flags likely-private sections. Either way they stay private.
+ */
+export function detectRecommendation(body: string, o: { titlePrivate: boolean; wordingPrivate: boolean }): { body: string; recommendation: Recommendation; flaggedPrivate: boolean } {
   const lines = body.split("\n");
-  const found: Array<{ i: number; rec: Recommendation }> = [];
-  lines.forEach((l, i) => { const m = l.match(REC_LINE); if (m) found.push({ i, rec: parseAccess(m[1]!) }); });
+  const found: Array<{ i: number; rec: Recommendation; rest: string }> = [];
+  lines.forEach((l, i) => {
+    const m = l.match(REC_LINE);
+    if (!m) return;
+    const { value, rest } = splitValue(m[1]!);
+    found.push({ i, rec: parseAccess(value), rest });
+  });
   if (!found.length) {
-    return { body, recommendation: flaggedPrivate
+    const flaggedPrivate = o.titlePrivate || o.wordingPrivate;
+    return { body, flaggedPrivate, recommendation: flaggedPrivate
       ? { status: "private", agents: [], note: "Marked private in the source" }
       : { status: "none", agents: [], note: "No access named in the source; private by default" } };
   }
-  // Only lines that were read cleanly are removed from the text; an unreadable line stays so nothing is lost.
-  const drop = new Set(found.filter((f) => f.rec.status !== "ambiguous").map((f) => f.i));
-  const stripped = lines.filter((_, i) => !drop.has(i)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const keep = new Map(found.filter((f) => f.rec.status !== "ambiguous").map((f) => [f.i, f.rest]));
+  const stripped = lines.flatMap((l, i) => (keep.has(i) ? (keep.get(i) ? [keep.get(i)!] : []) : [l])).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   const recs = found.map((f) => f.rec);
   let rec: Recommendation;
   if (recs.some((r) => r.status === "ambiguous")) rec = recs.find((r) => r.status === "ambiguous")!;
   else if (recs.length > 1 && new Set(recs.map((r) => `${r.status}:${r.agents.join(",")}`)).size > 1) rec = { status: "ambiguous", agents: [], note: "The section names different access more than once; kept private" };
   else rec = recs[0]!;
-  // Any sign of privacy in the section's own text outweighs a recommendation to share it.
-  const saysPrivate = flaggedPrivate || /^\s*(?:[-*>]\s*)?(?:\*\*)?(?:private|confidential)\b|\bdo not share\b|\bowner[- ]only\b/im.test(stripped);
-  if (saysPrivate && rec.status === "recommended") rec = { status: "ambiguous", agents: [], note: `The section says private but also recommends ${rec.agents.map((a) => AGENT_NAME[a]).join(", ")}; kept private` };
-  return { body: stripped || body, recommendation: rec };
+  const flaggedPrivate = o.titlePrivate || PRIVATE_LINE.test(stripped);
+  // An explicit private marker outweighs a recommendation to share.
+  if (flaggedPrivate && rec.status === "recommended") rec = { status: "ambiguous", agents: [], note: `The section is marked private but also recommends ${rec.agents.map((a) => AGENT_NAME[a]).join(", ")}; kept private` };
+  return { body: stripped || body, recommendation: rec, flaggedPrivate };
 }
 
 const PRIVATE_MARK = /\b(private|owner[- ]only|do not share|confidential)\b/i;
@@ -150,8 +183,10 @@ export function splitDocument(text: string): Section[] {
   push();
   return out.flatMap((s) => {
     const raw = s.lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/[ \t]{3,}/g, "  ").trim();
-    const flaggedPrivate = PRIVATE_MARK.test(s.title) || /\b(private|owner-only)\b[^.\n]{0,40}\b(section|material|information|context)\b/i.test(raw);
-    const { body, recommendation } = detectRecommendation(raw, flaggedPrivate);
+    const { body, recommendation, flaggedPrivate } = detectRecommendation(raw, {
+      titlePrivate: PRIVATE_MARK.test(s.title),
+      wordingPrivate: /\b(private|owner-only)\b[^.\n]{0,40}\b(section|material|information|context)\b/i.test(raw),
+    });
     if (body.length <= MAX_BODY) return [{ title: s.title, body, flaggedPrivate, recommendation }];
     const parts: Section[] = [];
     for (let i = 0, n = 1; i < body.length; i += MAX_BODY, n++) parts.push({ title: `${s.title} (part ${n})`, body: body.slice(i, i + MAX_BODY), flaggedPrivate, recommendation });

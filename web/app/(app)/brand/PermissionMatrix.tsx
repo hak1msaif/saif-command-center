@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Lock, ShieldCheck } from "lucide-react";
-import { AGENT_SLUGS, AGENTS_ONLY, roleAgents } from "../../../../src/brand/knowledge";
+import { ACTIVE_AGENTS, AGENT_SLUGS, roleAgents } from "../../../../src/brand/knowledge";
 import { Badge, buttonCls, cx } from "../../../components/ui";
 import { applyBrandPermissions } from "./actions";
 
@@ -27,8 +27,8 @@ const PRESETS: Array<{ key: PresetKey; name: string; help: string; agents: (r: M
   { key: "recommended", name: "As recommended", help: "What each section's access line says. Missing or unclear lines stay private.", agents: recommended },
   { key: "role", name: "By role", help: "Each agent gets the categories its job needs. Personal categories stay private; your AI chats are never ticked by a preset.", agents: (r) => (r.flagged ? [] : roleAgents(r.category)) },
   { key: "creative", name: "Creative team", help: "Chief Creative Director and Editorial Director.", agents: () => ["creative_director", "editorial_director"] },
-  { key: "agents", name: "All agents", help: "The four agents, not your AI chats.", agents: () => [...AGENTS_ONLY] },
-  { key: "everyone", name: "All agents and AI chats", help: "The four agents and your connected AI chats.", agents: () => [...AGENT_SLUGS] },
+  { key: "agents", name: "All agents", help: "ChatGPT, Claude and Grok. The Publishing Agent and your AI chats are ticked one entry at a time; SAIF Studio never gets brand knowledge here.", agents: () => [...ACTIVE_AGENTS] },
+  { key: "everyone", name: "All agents and AI chats", help: "ChatGPT, Claude, Grok and your connected AI chats.", agents: () => [...ACTIVE_AGENTS, "ai_chats"] },
   { key: "private", name: "Private", help: "No agent or chat can read it.", agents: () => [] },
 ];
 

@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentKnowledge, applyPermissions, decideEntry, guessCategory, importDocument, parseAccess, retireEntry, roleAgents, splitDocument, writeVersion } from "../../src/brand/knowledge.ts";
+import { agentKnowledge, applyPermissions, decideEntry, guessCategory, importDocument, parseAccess, retireEntry, roleAgents, splitDocument, writeVersion, type Slug } from "../../src/brand/knowledge.ts";
 import { expectDbError, freshDb } from "./helpers.ts";
 
 // Directive section 17: nothing reaches an agent unless the owner approved that exact version for it; private stays private.
@@ -199,5 +199,34 @@ describe("shorthand names and SAIF Studio", () => {
     expect(s).toMatchObject({ applied: 27, shared: 24, madePrivate: 3, overrides: 0, perAgent: { creative_director: 24, editorial_director: 21, intelligence_director: 18 } });
     const mine = async (slug: string) => (await agentKnowledge(db, slug)).filter((k) => k.sourceDoc === "Synthetic 24").length;
     expect([await mine("creative_director"), await mine("editorial_director"), await mine("intelligence_director"), await mine("publishing_agent")]).toEqual([24, 21, 18, 0]);
+  });
+
+  // The access lines are written the way the Chief Creative Director's import file writes them (the file itself is not
+  // committed): a plural "directors" list, a trailing sentence after the value, and an editor named after a semicolon.
+  it("reads the Chief Creative Director's access-line style: 24 / 21 / 18 and the editor only noted", async () => {
+    const lines = [
+      ...Array(14).fill("Recommended access: all agents. Internal only."),
+      ...Array(5).fill("Recommended access: creative and editorial directors. Preparation only."),
+      "Recommended access: creative and editorial directors; authorized editor when available. Proposed style, not final approval.",
+      ...Array(3).fill("Recommended access: creative and intelligence directors. Internal only; not live data."),
+      "Recommended access: creative, intelligence and editorial directors. Internal methods; not instructions to publish.",
+    ];
+    const doc = lines.map((l, i) => `# ${i + 1}. Section ${i + 1}\n\nBody of section ${i + 1}.\n\n${l}\n`).join("\n");
+    const secs = splitDocument(doc);
+    expect(secs).toHaveLength(24);
+    expect(secs.every((x) => x.recommendation.status === "recommended" && !x.flaggedPrivate)).toBe(true);
+    const n = (slug: Slug) => secs.filter((x) => x.recommendation.agents.includes(slug)).length;
+    expect([n("creative_director"), n("editorial_director"), n("intelligence_director"), n("publishing_agent"), n("ai_chats")]).toEqual([24, 21, 18, 0, 0]);
+    expect(secs[19]!.recommendation.note).toMatch(/authorized editor when available noted but not given access/);
+    // The guidance after the access value stays in the entry; the access line itself is removed.
+    expect(secs[0]!.body).toMatch(/Internal only\./);
+    expect(secs[0]!.body).not.toMatch(/Recommended access/);
+    expect(secs[20]!.body).toMatch(/Internal only; not live data\./);
+    // "All agents" means the three working agents, never the Publishing Agent or SAIF Studio.
+    expect(parseAccess("all agents").agents).toEqual(["creative_director", "editorial_director", "intelligence_director"]);
+    expect(parseAccess("authorized editor when available")).toMatchObject({ status: "private", agents: [] });
+    // An access line inside a section the source marks private never shares it.
+    expect(splitDocument("# Money (private)\n\nRecommended access: all agents.\n\nFigures.")[0]!.recommendation).toMatchObject({ status: "ambiguous", agents: [] });
+    expect(splitDocument("# Notes\n\nPRIVATE - do not share.\n\nRecommended access: ChatGPT, Claude.")[0]!.recommendation.agents).toEqual([]);
   });
 });
