@@ -33,6 +33,8 @@ const config: NextConfig = {
   turbopack: { root },
   serverExternalPackages: ["pg"],
   poweredByHeader: false,
+  // Brand documents are imported as text through a Server Action (owner only); the default 1 MB is too small for the master archive.
+  experimental: { serverActions: { bodySizeLimit: "2mb" } },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
