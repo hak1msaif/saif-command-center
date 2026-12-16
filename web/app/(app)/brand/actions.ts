@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import type { PoolClient } from "pg";
 import { db } from "../../../lib/db";
 import { requireUser } from "../../../lib/session";
-import { type Audience, decideEntry, importDocument, retireEntry, writeVersion } from "../../../../src/brand/knowledge";
+import { type Audience, type PermissionItem, applyPermissions, decideEntry, importDocument, retireEntry, writeVersion } from "../../../../src/brand/knowledge";
 
 const isRedirect = (e: unknown) => String((e as { digest?: string })?.digest ?? "").startsWith("NEXT_REDIRECT");
 const MAX_IMPORT = 1_500_000;
@@ -45,7 +45,9 @@ export async function importBrandDocument(f: FormData): Promise<void> {
   if (!text.trim()) redirect(`/brand?error=${encodeURIComponent("Choose a file or paste the text")}`);
   const r = await run("/brand", (c) => importDocument(c, user.id, text.slice(0, MAX_IMPORT), source || (file instanceof File && file.name ? file.name : "")));
   revalidatePath("/brand");
-  redirect(`/brand?view=review&imported=${r.created}&unchanged=${r.unchanged}&flagged=${r.flaggedPrivate}`);
+  const q = new URLSearchParams({ view: "permissions", source: source || (file instanceof File ? file.name : ""), imported: String(r.created), unchanged: String(r.unchanged),
+    flagged: String(r.flaggedPrivate), recommended: String(r.recommended), missing: String(r.missing), ambiguous: String(r.ambiguous) });
+  redirect(`/brand?${q}`);
 }
 
 export async function decideBrandEntry(f: FormData): Promise<void> {
@@ -96,4 +98,26 @@ export async function retireBrandEntry(f: FormData): Promise<void> {
   await run(back, (c) => retireEntry(c, user, String(f.get("key") ?? "")));
   revalidatePath("/brand");
   redirect(back);
+}
+
+/** The reviewed permission plan from the matrix, applied in one transaction after the owner's single confirmation. */
+export async function applyBrandPermissions(f: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const back = backOf(f);
+  let items: PermissionItem[];
+  try {
+    const raw = JSON.parse(String(f.get("plan") ?? "[]")) as unknown;
+    if (!Array.isArray(raw)) throw new Error();
+    items = raw.slice(0, 501).map((x) => {
+      const it = x as { key?: unknown; version?: unknown; agents?: unknown };
+      if (typeof it.key !== "string" || !Number.isInteger(it.version) || !Array.isArray(it.agents)) throw new Error();
+      return { key: it.key, version: it.version as number, agents: (it.agents as unknown[]).map(String) };
+    });
+  } catch {
+    redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent("That review couldn't be read; reload and try again")}`);
+  }
+  const s = await run(back, (c) => applyPermissions(c, user, items));
+  revalidatePath("/brand");
+  const base = back.replace(/[?&](applied|shared|private|kept|error)=[^&]*/g, "");
+  redirect(`${base}${base.includes("?") ? "&" : "?"}applied=${s.applied}&shared=${s.shared}&private=${s.madePrivate}&kept=${s.unchanged}`);
 }

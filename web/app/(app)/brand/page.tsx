@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { BookOpen, Lock, Search, Upload } from "lucide-react";
-import { brandCounts, brandEntries, type BrandEntry, type BrandView } from "../../../lib/data/brand";
+import { brandCounts, brandEntries, brandMatrix, type BrandEntry, type BrandView } from "../../../lib/data/brand";
+import { PermissionMatrix, type MatrixRow } from "./PermissionMatrix";
 import { currentUser } from "../../../lib/session";
 import { fmtDate } from "../../../lib/format";
 import { Badge, Card, CardHeader, EmptyState, Notice, PageHeader, buttonCls, cx } from "../../../components/ui";
@@ -19,8 +20,72 @@ const AGENT_LABEL: Record<string, string> = {
 const label = (c: string) => c.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase());
 const VIEWS: Array<[BrandView, string]> = [["review", "Waiting for review"], ["agents", "Approved for agents"], ["private", "Private"], ["retired", "Retired"]];
 
+function Tabs({ active, counts }: { active: string; counts: Record<string, number> }) {
+  const all = [["permissions", "Permission matrix", counts.review + counts.agents + counts.private] as const, ...VIEWS.map(([v, l]) => [v, l, counts[v]] as const)];
+  return (
+    <>
+      {all.map(([v, l, n]) => (
+        <Link key={v} href={`/brand?view=${v}`} className={cx("rounded-lg px-3 py-1.5 text-sm ring-1 ring-inset", v === active ? "bg-white/10 text-ink ring-white/20" : "text-muted ring-line hover:text-ink")}>
+          {l} <span className="tabular-nums text-faint">{n}</span>
+        </Link>
+      ))}
+    </>
+  );
+}
+
+async function MatrixPage({ sp }: { sp: Record<string, string | undefined> }) {
+  const [user, counts] = await Promise.all([currentUser(), brandCounts()]);
+  const { entries, sources } = await brandMatrix();
+  const source = sp.source && sources.some((s) => s.name === sp.source) ? sp.source : undefined;
+  const shown = source ? entries.filter((e) => e.sourceDoc === source) : entries;
+  const back = `/brand?view=permissions${source ? `&source=${encodeURIComponent(source)}` : ""}`;
+  const rows: MatrixRow[] = shown.map((e) => ({
+    key: e.key, version: e.version, title: e.title, category: e.category, status: e.status, body: e.body, sourceDoc: e.sourceDoc, flagged: e.flagged,
+    current: e.current, recStatus: e.recStatus, recAgents: e.recAgents, recNote: e.recNote, versions: e.versions,
+    decided: e.decidedAt ? `decided ${fmtDate(e.decidedAt, true)}${e.decidedBy ? ` by ${e.decidedBy}` : ""}` : null,
+  }));
+  const n = (k: string) => Number(sp[k] ?? 0);
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Brand Knowledge" subtitle="Review a whole import, check who can read each entry, and approve it all with one confirmation. Nothing reaches an agent until you confirm." />
+      {sp.error && <Notice tone="bad">{sp.error}</Notice>}
+      {sp.imported && (
+        <Notice tone="good">
+          Imported {n("imported")} new section{n("imported") === 1 ? "" : "s"} as private drafts{n("unchanged") ? ` (${n("unchanged")} unchanged)` : ""}.
+          {" "}{n("recommended")} named recommended access{n("ambiguous") ? `, ${n("ambiguous")} had an access line I couldn't read with certainty` : ""}{n("missing") ? `, ${n("missing")} named none` : ""}; those stay private unless you tick them.
+          {n("flagged") ? ` ${n("flagged")} ${n("flagged") === 1 ? "is" : "are"} marked private in the source.` : ""} Nothing is visible to agents yet.
+        </Notice>
+      )}
+      {sp.applied && (
+        <Notice tone="good">Applied {sp.applied} decision{sp.applied === "1" ? "" : "s"}: {sp.shared} shared, {sp.private} approved as private{Number(sp.kept) ? `, ${sp.kept} already set that way` : ""}. Each is recorded in the audit log against its exact version.</Notice>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Tabs active="permissions" counts={counts} />
+        {sources.length > 0 && (
+          <form className="ml-auto flex gap-2">
+            <input type="hidden" name="view" value="permissions" />
+            <select name="source" defaultValue={source ?? ""} aria-label="Source document" className={cx(inputCls, "w-64")}>
+              <option value="">All documents ({entries.length})</option>
+              {sources.map((s) => <option key={s.name} value={s.name}>{s.name} ({s.drafts} to review)</option>)}
+            </select>
+            <button className={buttonCls("secondary")}>Show</button>
+          </form>
+        )}
+      </div>
+      {rows.length === 0 ? (
+        <EmptyState icon={<BookOpen className="size-5" />} title="No entries to review">Import a document on the Waiting for review tab, or write an entry there.</EmptyState>
+      ) : user?.role === "owner" ? (
+        <PermissionMatrix key={back} rows={rows} back={back} />
+      ) : (
+        <Notice tone="info">Only the owner can approve brand knowledge and choose who reads it.</Notice>
+      )}
+    </div>
+  );
+}
+
 export default async function BrandPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
+  if (sp.view === "permissions") return <MatrixPage sp={sp} />;
   const view = (VIEWS.find(([v]) => v === sp.view)?.[0] ?? "review") as BrandView;
   const category = CATEGORIES.includes(sp.category as never) ? sp.category : undefined;
   const q = sp.q?.trim() || undefined;
@@ -37,7 +102,7 @@ export default async function BrandPage({ searchParams }: { searchParams: SP }) 
     <div className="space-y-4">
       <PageHeader title="Brand Knowledge" subtitle="What the AI team may know about you. Every entry starts private; an agent sees only what you approve for it." />
       {sp.error && <Notice tone="bad">{sp.error}</Notice>}
-      {sp.imported && <Notice tone="good">Imported {sp.imported} new section{sp.imported === "1" ? "" : "s"} as private drafts{Number(sp.unchanged) ? ` (${sp.unchanged} unchanged)` : ""}.{Number(sp.flagged) ? ` ${sp.flagged} ${sp.flagged === "1" ? "was" : "were"} marked private in the source; keep ${sp.flagged === "1" ? "it" : "those"} private.` : ""} Nothing is visible to agents until you approve it.</Notice>}
+      {sp.imported && !sp.recommended && <Notice tone="good">Imported {sp.imported} new section{sp.imported === "1" ? "" : "s"} as private drafts{Number(sp.unchanged) ? ` (${sp.unchanged} unchanged)` : ""}.{Number(sp.flagged) ? ` ${sp.flagged} ${sp.flagged === "1" ? "was" : "were"} marked private in the source; keep ${sp.flagged === "1" ? "it" : "those"} private.` : ""} Nothing is visible to agents until you approve it.</Notice>}
       {sp.decided && <Notice tone="good">Saved {sp.decided} decision{sp.decided === "1" ? "" : "s"}.</Notice>}
       {sp.saved && <Notice tone="good">Saved as a new private draft. Approve it to share it with agents.</Notice>}
 
@@ -54,7 +119,7 @@ export default async function BrandPage({ searchParams }: { searchParams: SP }) 
         </Card>
         {isOwner && (
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><Upload className="size-4" /> Import a document</span>} subtitle=".txt or .md. Split at its headings into private drafts." />
+            <CardHeader title={<span className="flex items-center gap-2"><Upload className="size-4" /> Import a document</span>} subtitle={<>.txt or .md, split at its headings into private drafts. A line like <code className="text-ink">Recommended access: Chief Creative Director, Editorial Director</code> in a section pre-fills the permission matrix. Missing or unclear lines stay private.</>} />
             <form action={importBrandDocument} className="space-y-2">
               <Field label="Source name"><input name="source" required maxLength={200} placeholder="Creative Team Brief (Dec 15, 2026)" className={inputCls} /></Field>
               <input name="file" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" aria-label="Document file" className="block w-full text-xs text-muted file:mr-2 file:rounded-md file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-ink" />
@@ -66,11 +131,7 @@ export default async function BrandPage({ searchParams }: { searchParams: SP }) 
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        {VIEWS.map(([v, l]) => (
-          <Link key={v} href={qs({ view: v })} className={cx("rounded-lg px-3 py-1.5 text-sm ring-1 ring-inset", v === view ? "bg-white/10 text-ink ring-white/20" : "text-muted ring-line hover:text-ink")}>
-            {l} <span className="tabular-nums text-faint">{counts[v]}</span>
-          </Link>
-        ))}
+        <Tabs active={view} counts={counts} />
         <form className="ml-auto flex gap-2" role="search">
           <input type="hidden" name="view" value={view} />
           <select name="category" defaultValue={category ?? ""} aria-label="Category" className={cx(inputCls, "w-44")}><option value="">All categories</option>{CATEGORIES.map((c) => <option key={c} value={c}>{label(c)}</option>)}</select>
