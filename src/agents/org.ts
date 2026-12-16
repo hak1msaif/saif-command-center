@@ -2,6 +2,7 @@ import type pg from "pg";
 import { z } from "zod";
 import { agentKnowledge } from "../brand/knowledge.ts";
 import { canonicalSha } from "./hash.ts";
+import { AGENT_TIMEOUT_SECONDS } from "./provider.ts";
 import type { TaskContext, TaskHandler } from "./handlers.ts";
 
 /**
@@ -117,9 +118,9 @@ const resultPayload = (o: OrgOutput, code: string) => ({ reply: o.reply, deliver
 async function agentTask(db: Db, ctx: TaskContext, slug: string, kind: string, title: string, input: object, status: "ready" | "pending") {
   const agent = (await db.query("SELECT id FROM ai_agents WHERE slug = $1", [slug])).rows[0];
   return (await db.query(
-    `INSERT INTO agent_tasks (agent_id, kind, title, status, input, input_sha256, requires_approval, parent_task_id, created_by_agent, thread_id, max_attempts)
-     VALUES ($1, $2, $3, $4, $5, $6, false, $7, $8, $9, 2) RETURNING id, task_code`,
-    [agent.id, kind, title.slice(0, 200), status, JSON.stringify(input), canonicalSha(input), ctx.id, ctx.agentId, ctx.threadId])).rows[0] as { id: string; task_code: string };
+    `INSERT INTO agent_tasks (agent_id, kind, title, status, input, input_sha256, requires_approval, parent_task_id, created_by_agent, thread_id, max_attempts, timeout_seconds)
+     VALUES ($1, $2, $3, $4, $5, $6, false, $7, $8, $9, 2, $10) RETURNING id, task_code`,
+    [agent.id, kind, title.slice(0, 200), status, JSON.stringify(input), canonicalSha(input), ctx.id, ctx.agentId, ctx.threadId, AGENT_TIMEOUT_SECONDS])).rows[0] as { id: string; task_code: string };
 }
 
 // ---------------------------------------------------------------- org_message
@@ -263,9 +264,9 @@ export async function sendOrgMessage(db: Db, user: { id: string; role: string },
     const input: MessageInput = { thread_id: threadId, message_id: Number(msg.id), body, to_all: m.to === "all" };
     const agent = (await db.query("SELECT id FROM ai_agents WHERE slug = $1", [slug])).rows[0];
     const t = (await db.query(
-      `INSERT INTO agent_tasks (agent_id, kind, title, status, priority, input, input_sha256, requires_approval, created_by_user, thread_id, max_attempts)
-       VALUES ($1, 'org_message', $2, 'ready', 'p2', $3, $4, false, $5, $6, 2) RETURNING id, task_code`,
-      [agent.id, `Message: ${body.replace(/\s+/g, " ").slice(0, 120)}`, JSON.stringify(input), canonicalSha(input), user.id, threadId])).rows[0];
+      `INSERT INTO agent_tasks (agent_id, kind, title, status, priority, input, input_sha256, requires_approval, created_by_user, thread_id, max_attempts, timeout_seconds)
+       VALUES ($1, 'org_message', $2, 'ready', 'p2', $3, $4, false, $5, $6, 2, $7) RETURNING id, task_code`,
+      [agent.id, `Message: ${body.replace(/\s+/g, " ").slice(0, 120)}`, JSON.stringify(input), canonicalSha(input), user.id, threadId, AGENT_TIMEOUT_SECONDS])).rows[0];
     tasks.push(t);
   }
   await db.query("INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id, detail) VALUES ($1, 'org_message_sent', 'agent_thread', $2, $3)",

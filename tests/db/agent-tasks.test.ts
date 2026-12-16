@@ -122,6 +122,21 @@ describe("agent task queue", () => {
     await expectDbError(tx(() => retryTask(db, admin.id, t.id)), /Only failed or blocked/);
   });
 
+  it("gives model calls 5 minutes, and more time when a timed-out task is retried", async () => {
+    const t = await tx(() => createTask(db, admin.id, { kind: "script_draft", args: { master_code: code } }));
+    const timeout = async () => (await one("SELECT timeout_seconds FROM agent_tasks WHERE id = $1", [t.id])).timeout_seconds;
+    expect(await timeout()).toBe(300);
+    const late = new ProviderError("xAI didn't answer within the task's time limit", "retry");
+    fake.queue.push(late, late, late);
+    let at = Date.now();
+    for (let i = 0; i < 3; i++) { await run(new Date(at)); at += 20 * 60_000; }
+    expect(fake.calls.at(-1)?.timeoutMs).toBe(300_000);
+    expect(await task(t.id)).toMatchObject({ status: "failed" });
+    await tx(() => retryTask(db, admin.id, t.id));
+    expect(await timeout()).toBe(600);
+    await tx(() => cancelTask(db, admin.id, t.id));
+  });
+
   it("rejects answers that don't match the expected shape and never runs past the daily budget", async () => {
     const t = await tx(() => createTask(db, admin.id, { kind: "script_draft", args: { master_code: code } }));
     fake.queue.push({ output: { title: "missing everything" }, model: "claude-opus-5-5", inputTokens: 10, outputTokens: 10, costUsd: 0.0002, stopReason: "end_turn" });

@@ -1,7 +1,7 @@
 import type pg from "pg";
 import { canonicalSha } from "./hash.ts";
 import { HANDLERS } from "./registry.ts";
-import { MODEL_PRICES, type Effort } from "./provider.ts";
+import { AGENT_TIMEOUT_SECONDS, MODEL_PRICES, type Effort } from "./provider.ts";
 
 /**
  * Agent task queue (directive section 18): creating, cancelling, retrying and deciding tasks, and the owner's control of
@@ -86,9 +86,9 @@ export async function createTask(db: Db, userId: string, t: NewTask) {
   const built = await h.buildInput(db, t.args);
   const deps = [...new Set(t.dependsOn ?? [])];
   const row = (await db.query(
-    `INSERT INTO agent_tasks (agent_id, kind, title, status, priority, master_content_id, input, input_sha256, created_by_user, requires_approval)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, task_code`,
-    [agent.id, h.kind, built.title, deps.length ? "pending" : "ready", t.priority ?? "p2", built.masterContentId, JSON.stringify(built.input), canonicalSha(built.input), userId, h.requiresApproval],
+    `INSERT INTO agent_tasks (agent_id, kind, title, status, priority, master_content_id, input, input_sha256, created_by_user, requires_approval, timeout_seconds)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, task_code`,
+    [agent.id, h.kind, built.title, deps.length ? "pending" : "ready", t.priority ?? "p2", built.masterContentId, JSON.stringify(built.input), canonicalSha(built.input), userId, h.requiresApproval, AGENT_TIMEOUT_SECONDS],
   )).rows[0];
   for (const d of deps) await db.query("INSERT INTO agent_task_dependencies (task_id, depends_on_id) VALUES ($1, $2)", [row.id, d]);
   await db.query("INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id, detail) VALUES ($1, 'agent_task_created', 'agent_task', $2, $3)",
@@ -109,8 +109,10 @@ export async function cancelTask(db: Db, userId: string, taskId: string) {
 /** Run a failed or blocked task again, with a fresh set of attempts. */
 export async function retryTask(db: Db, userId: string, taskId: string) {
   const r = await db.query(
-    `UPDATE agent_tasks SET status = 'ready', attempts = 0, next_attempt_at = now(), blocked_reason = NULL, last_error = NULL, lease_until = NULL, status_note = 'Retried'
-     WHERE id = $1 AND status IN ('failed', 'blocked') RETURNING task_code`, [taskId]);
+    `UPDATE agent_tasks SET status = 'ready', attempts = 0, next_attempt_at = now(), blocked_reason = NULL, last_error = NULL, lease_until = NULL, status_note = 'Retried',
+       -- A task that ran out of time gets more of it: at least the current default, doubled, never past the DB's 600 s cap.
+       timeout_seconds = CASE WHEN last_error LIKE '%time limit%' THEN LEAST(600, GREATEST($2::int, timeout_seconds * 2)) ELSE GREATEST($2::int, timeout_seconds) END
+     WHERE id = $1 AND status IN ('failed', 'blocked') RETURNING task_code`, [taskId, AGENT_TIMEOUT_SECONDS]);
   if (!r.rowCount) throw fail("Only failed or blocked tasks can be retried");
   await db.query("INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id, detail) VALUES ($1, 'agent_task_retried', 'agent_task', $2, $3)",
     [userId, taskId, JSON.stringify({ code: r.rows[0].task_code })]);
