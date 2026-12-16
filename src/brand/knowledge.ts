@@ -29,14 +29,17 @@ export type RecStatus = "none" | "private" | "recommended" | "ambiguous";
 export interface Recommendation { status: RecStatus; agents: Slug[]; note: string }
 export interface Section { title: string; body: string; flaggedPrivate: boolean; recommendation: Recommendation }
 
-/** Names a document may use for each reader. Provider names that could mean two readers (Claude, ChatGPT) are left out on purpose. */
-const ALIASES: Record<string, Slug[] | "private"> = {};
-const alias = (target: Slug[] | "private", ...names: string[]) => { for (const n of names) ALIASES[n] = target; };
+/** Names a document may use for each reader. The team calls its agents by their models (ChatGPT, Claude, Grok), so those
+ *  shorthands mean the agents; the connected chats are only ever "Your AI chats". */
+const ALIASES: Record<string, Slug[] | "private" | "ignore"> = {};
+const alias = (target: Slug[] | "private" | "ignore", ...names: string[]) => { for (const n of names) ALIASES[n] = target; };
 alias([...AGENTS_ONLY], "all", "all agents", "every agent", "everyone", "all ai agents", "ai agents", "ai team", "ai organization", "ai org", "all departments");
 alias("private", "private", "owner only", "owner", "hakim only", "founder only", "only hakim", "none", "no agents", "nobody", "no one", "do not share", "confidential", "restricted", "not shared");
-alias(["creative_director"], "creative director", "chief creative director", "ccd", "creative_director");
-alias(["editorial_director"], "editorial director", "editorial", "editorial_director", "editorial team");
-alias(["intelligence_director"], "chief intelligence officer", "intelligence officer", "intelligence director", "intelligence", "cio", "grok", "grokbot", "intelligence_director");
+alias(["creative_director"], "creative director", "chief creative director", "ccd", "creative_director", "chatgpt", "chat gpt", "gpt", "openai");
+alias(["editorial_director"], "editorial director", "editorial", "editorial_director", "editorial team", "claude", "anthropic");
+alias(["intelligence_director"], "chief intelligence officer", "intelligence officer", "intelligence director", "intelligence", "cio", "grok", "grokbot", "grok bot", "xai", "intelligence_director");
+// Readers that exist but never receive brand knowledge from this page. They are noted and skipped, never granted.
+alias("ignore", "saif studio", "studio", "media editor", "video editor", "editing", "saif studio editor", "studio editor");
 alias(["publishing_agent"], "publishing agent", "publishing", "publisher", "publishing_agent", "distribution agent");
 alias(["ai_chats"], "ai chats", "your ai chats", "ai_chats", "chats", "ai chat", "mcp", "connected chats", "connector");
 
@@ -46,7 +49,7 @@ const REC_LINE = /^\s*(?:<!--\s*)?(?:[-*>]\s+)?(?:\*\*|__)?\s*(?:recommended\s+(
 const norm = (t: string) => t.toLowerCase().replace(/[`*"'\u2018\u2019\u201c\u201d.!]/g, " ").replace(/[-_]/g, " ").replace(/\s+/g, " ").trim()
   .replace(/^(?:the|our|only)\s+/, "").replace(/\s+only$/, "").trim();
 
-function lookup(token: string): Slug[] | "private" | null {
+function lookup(token: string): Slug[] | "private" | "ignore" | null {
   const t = norm(token);
   if (!t) return [];
   return ALIASES[t] ?? ALIASES[t.replace(/\s+agent$/, "")] ?? ALIASES[t.replace(/s$/, "")] ?? null;
@@ -58,27 +61,39 @@ export function parseAccess(value: string): Recommendation {
   const except = norm(v).match(/^(?:all|all agents|everyone|every agent)\s+(?:except|but|apart from|other than)\s+(.+)$/);
   const split = (x: string) => x.split(/\s*(?:,|;|\/|\+|&|\band\b|\|)\s*/i).map((t) => t.trim()).filter(Boolean);
   const unknown: string[] = [];
+  const ignored: string[] = [];
   const read = (tokens: string[]) => {
     let priv = false; const agents = new Set<Slug>();
-    for (const t of tokens) {
+    for (const raw of tokens) {
+      // "Grok ✓", "Claude: yes", "SAIF Studio ✗", "Studio (no)" — a mark after a name says whether it is included.
+      const m = raw.match(/^(.+?)\s*(✅|✓|✔|☑|❌|✗|✘|×)\s*$/) ?? raw.match(/^(.+?)(?:\s*[:=]\s*|\s+-\s+|\s+)\(?(yes|no)\)?\s*$/i);
+      const t = m ? m[1]! : raw;
+      const off = m ? /^(❌|✗|✘|×|no)$/i.test(m[2]!) : false;
       const r = lookup(t);
-      if (r === "private") priv = true; else if (r === null) unknown.push(t.trim()); else r.forEach((a) => agents.add(a));
+      if (r === null) { unknown.push(raw.trim()); continue; }
+      if (off) continue;
+      if (r === "ignore") ignored.push(t.trim());
+      else if (r === "private") priv = true;
+      else r.forEach((a) => agents.add(a));
     }
     return { priv, agents };
   };
+  const skipped = () => (ignored.length ? ` (${[...new Set(ignored)].join(", ")} noted but not given access here)` : "");
   if (except) {
     const { priv, agents: minus } = read(split(except[1]!));
     if (unknown.length || priv) return { status: "ambiguous", agents: [], note: `Couldn't read "${value.trim()}"; kept private` };
     const agents = AGENTS_ONLY.filter((a) => !minus.has(a));
-    return agents.length ? { status: "recommended", agents, note: `Recommended in the source: ${value.trim()}` } : { status: "private", agents: [], note: "The source excludes every agent" };
+    return agents.length ? { status: "recommended", agents, note: `Recommended in the source: ${value.trim()}${skipped()}` } : { status: "private", agents: [], note: "The source excludes every agent" };
   }
   const { priv, agents } = read(split(v));
   if (unknown.length) return { status: "ambiguous", agents: [], note: `Didn't recognise ${unknown.map((u) => `"${u}"`).join(", ")}; kept private` };
   if (priv && agents.size) return { status: "ambiguous", agents: [], note: `The source says both private and some agents ("${value.trim()}"); kept private` };
   if (priv) return { status: "private", agents: [], note: "Marked private in the source" };
-  if (!agents.size) return { status: "none", agents: [], note: "No access named in the source; private by default" };
+  if (!agents.size) return ignored.length
+    ? { status: "private", agents: [], note: `Only ${[...new Set(ignored)].join(", ")} named, which doesn't receive brand knowledge here; kept private` }
+    : { status: "none", agents: [], note: "No access named in the source; private by default" };
   const ordered = AGENT_SLUGS.filter((a) => agents.has(a));
-  return { status: "recommended", agents: ordered, note: `Recommended in the source: ${value.trim()}` };
+  return { status: "recommended", agents: ordered, note: `Recommended in the source: ${value.trim()}${skipped()}` };
 }
 
 /** Finds the access line(s) in a section, removes them from the text, and decides the recommendation. */

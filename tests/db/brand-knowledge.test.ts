@@ -115,7 +115,8 @@ describe("recommended permissions and bulk approval", () => {
 
   it("reads access lines, removes clean ones from the text, and defaults to private when missing or unclear", async () => {
     expect(parseAccess("Editorial Director only")).toMatchObject({ status: "recommended", agents: ["editorial_director"] });
-    expect(parseAccess("Claude")).toMatchObject({ status: "ambiguous", agents: [] }); // could be the Editorial Director or your AI chats
+    expect(parseAccess("Claude")).toMatchObject({ status: "recommended", agents: ["editorial_director"] }); // the team calls agents by model
+    expect(parseAccess("the marketing people")).toMatchObject({ status: "ambiguous", agents: [] });
     expect(parseAccess("private, Editorial Director")).toMatchObject({ status: "ambiguous" });
     const r = await tx(() => importDocument(db, owner.id, MD, "MD Brief"));
     expect(r).toMatchObject({ sections: 6, created: 6, recommended: 3, ambiguous: 2, missing: 1 });
@@ -164,5 +165,39 @@ describe("recommended permissions and bulk approval", () => {
     // An edit keeps the source's recommendation on the new version.
     expect((await rec("claims")).s).toBe("ambiguous");
     await expectDbError(tx(() => applyPermissions(db, owner, [{ key: key("chats"), version: chats.version, agents: ["root"] }])), /Unknown agent/);
+  });
+});
+
+// Hakim, Dec 16: shorthand model names mean the agents; SAIF Studio never gets the archive; restricted stays private.
+describe("shorthand names and SAIF Studio", () => {
+  it("reads ChatGPT / Claude / Grok, yes-no marks, and never grants SAIF Studio", () => {
+    expect(parseAccess("ChatGPT, Claude, Grok")).toMatchObject({ status: "recommended", agents: ["creative_director", "editorial_director", "intelligence_director"] });
+    expect(parseAccess("ChatGPT ✓, Claude ✓, Grok ✗")).toMatchObject({ agents: ["creative_director", "editorial_director"] });
+    expect(parseAccess("ChatGPT: yes; Claude: no; Grok: yes")).toMatchObject({ agents: ["creative_director", "intelligence_director"] });
+    const s = parseAccess("ChatGPT, Claude, Grok, SAIF Studio");
+    expect(s.agents).toEqual(["creative_director", "editorial_director", "intelligence_director"]);
+    expect(s.note).toMatch(/SAIF Studio noted but not given access/);
+    expect(parseAccess("SAIF Studio")).toMatchObject({ status: "private", agents: [] });
+    expect(parseAccess("Owner only")).toMatchObject({ status: "private" });
+  });
+
+  it("a 24-entry pack gives ChatGPT 24, Claude 21, Grok 18, and keeps restricted sections private (synthetic pack)", async () => {
+    const sec = (i: number, access: string, extra = "") => `## Entry ${String(i).padStart(2, "0")}\nRecommended access: ${access}\n${extra}Text of entry ${i}.\n`;
+    const parts: string[] = [];
+    for (let i = 1; i <= 18; i++) parts.push(sec(i, i % 3 === 0 ? "ChatGPT, Claude, Grok, SAIF Studio" : "ChatGPT, Claude, Grok"));
+    for (let i = 19; i <= 21; i++) parts.push(sec(i, "ChatGPT, Claude"));
+    for (let i = 22; i <= 24; i++) parts.push(sec(i, "ChatGPT"));
+    parts.push(sec(25, "Owner only"), sec(26, "ChatGPT, Claude, Grok", "PRIVATE - do not share.\n"), sec(27, "SAIF Studio"));
+    const r = await tx(() => importDocument(db, owner.id, parts.join("\n"), "Synthetic 24"));
+    expect(r).toMatchObject({ sections: 27, recommended: 24 });
+    const rows = (await db.query("SELECT entry_key, version, recommended_agents AS a, recommendation_status AS s FROM brand_memory_entries WHERE source_doc = 'Synthetic 24' AND is_current ORDER BY entry_key")).rows;
+    const count = (slug: string) => rows.filter((x) => x.a.includes(slug)).length;
+    expect([count("creative_director"), count("editorial_director"), count("intelligence_director"), count("publishing_agent"), count("ai_chats")]).toEqual([24, 21, 18, 0, 0]);
+    expect(rows.filter((x) => x.s !== "recommended").map((x) => x.entry_key.split("/")[1])).toEqual(["entry-25", "entry-26", "entry-27"]);
+    // Approve exactly as recommended in one decision; restricted ones approved as private.
+    const s = await tx(() => applyPermissions(db, owner, rows.map((x) => ({ key: x.entry_key, version: x.version, agents: x.a }))));
+    expect(s).toMatchObject({ applied: 27, shared: 24, madePrivate: 3, overrides: 0, perAgent: { creative_director: 24, editorial_director: 21, intelligence_director: 18 } });
+    const mine = async (slug: string) => (await agentKnowledge(db, slug)).filter((k) => k.sourceDoc === "Synthetic 24").length;
+    expect([await mine("creative_director"), await mine("editorial_director"), await mine("intelligence_director"), await mine("publishing_agent")]).toEqual([24, 21, 18, 0]);
   });
 });
