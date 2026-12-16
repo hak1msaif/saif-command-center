@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import type { PoolClient } from "pg";
 import { db } from "../../../lib/db";
 import { requireUser } from "../../../lib/session";
-import { type Audience, type PermissionItem, applyPermissions, decideEntry, importDocument, retireEntry, writeVersion } from "../../../../src/brand/knowledge";
+import { type Audience, type PermissionItem, applyPermissions, decideEntry, importDocument, retireEntry, retireImport, writeVersion } from "../../../../src/brand/knowledge";
 
 const isRedirect = (e: unknown) => String((e as { digest?: string })?.digest ?? "").startsWith("NEXT_REDIRECT");
 const MAX_IMPORT = 1_500_000;
@@ -120,4 +120,13 @@ export async function applyBrandPermissions(f: FormData): Promise<void> {
   revalidatePath("/brand");
   const base = back.replace(/[?&](applied|shared|private|kept|error)=[^&]*/g, "");
   redirect(`${base}${base.includes("?") ? "&" : "?"}applied=${s.applied}&shared=${s.shared}&private=${s.madePrivate}&kept=${s.unchanged}`);
+}
+
+export async function retireBrandImport(f: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const source = String(f.get("source") ?? "");
+  const back = `/brand?view=permissions&source=${encodeURIComponent(source)}`;
+  const r = await run(back, (c) => retireImport(c, user, source, Number(f.get("expected") ?? 0)));
+  revalidatePath("/brand");
+  redirect(`/brand?view=permissions${r.approvedKept ? `&source=${encodeURIComponent(source)}` : ""}&retired=${r.retired}&kept=${r.approvedKept}&from=${encodeURIComponent(source)}`);
 }

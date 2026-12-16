@@ -7,7 +7,7 @@ import { fmtDate } from "../../../lib/format";
 import { Badge, Card, CardHeader, EmptyState, Notice, PageHeader, buttonCls, cx } from "../../../components/ui";
 import { Field, areaCls, inputCls } from "../../../components/production";
 import { AGENT_SLUGS, CATEGORIES } from "../../../../src/brand/knowledge";
-import { decideBrandBatch, decideBrandEntry, editBrandEntry, importBrandDocument, retireBrandEntry } from "./actions";
+import { decideBrandBatch, decideBrandEntry, editBrandEntry, importBrandDocument, retireBrandEntry, retireBrandImport } from "./actions";
 
 export const metadata = { title: "Brand Knowledge" };
 type SP = Promise<Record<string, string | undefined>>;
@@ -59,6 +59,9 @@ async function MatrixPage({ sp }: { sp: Record<string, string | undefined> }) {
       {sp.applied && (
         <Notice tone="good">Applied {sp.applied} decision{sp.applied === "1" ? "" : "s"}: {sp.shared} shared, {sp.private} approved as private{Number(sp.kept) ? `, ${sp.kept} already set that way` : ""}. Each is recorded in the audit log against its exact version.</Notice>
       )}
+      {sp.retired && (
+        <Notice tone="good">Retired {sp.retired} draft{sp.retired === "1" ? "" : "s"} from {sp.from ?? "that document"}.{Number(sp.kept) ? ` ${sp.kept} approved ${sp.kept === "1" ? "entry was" : "entries were"} left as they are.` : ""} Retired entries stay in the Retired tab and the audit log; no agent can read them.</Notice>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Tabs active="permissions" counts={counts} />
         {sources.length > 0 && (
@@ -72,6 +75,20 @@ async function MatrixPage({ sp }: { sp: Record<string, string | undefined> }) {
           </form>
         )}
       </div>
+      {source && user?.role === "owner" && (sources.find((x) => x.name === source)?.drafts ?? 0) > 0 && (() => {
+        const drafts = sources.find((x) => x.name === source)!.drafts;
+        return (
+          <details className="rounded-lg border border-line px-3 py-2 text-xs">
+            <summary className="cursor-pointer text-muted hover:text-ink">Retire this import</summary>
+            <form action={retireBrandImport} className="mt-2 flex flex-wrap items-center gap-3">
+              <input type="hidden" name="source" value={source} /><input type="hidden" name="expected" value={drafts} />
+              <span className="text-muted">Retires the {drafts} draft{drafts === 1 ? "" : "s"} from <b className="text-ink">{source}</b>. Entries you already approved are not touched, and nothing an agent can read changes.</span>
+              <label className="flex items-center gap-1.5 text-muted"><input type="checkbox" name="confirm" required />I want to retire {drafts === 1 ? "it" : `all ${drafts}`}</label>
+              <button className={cx(buttonCls("secondary"), "text-bad")}>Retire {drafts} draft{drafts === 1 ? "" : "s"}</button>
+            </form>
+          </details>
+        );
+      })()}
       {rows.length === 0 ? (
         <EmptyState icon={<BookOpen className="size-5" />} title="No entries to review">Import a document on the Waiting for review tab, or write an entry there.</EmptyState>
       ) : user?.role === "owner" ? (
