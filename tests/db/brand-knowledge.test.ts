@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentKnowledge, applyPermissions, decideEntry, guessCategory, importDocument, parseAccess, retireEntry, roleAgents, splitDocument, writeVersion, type Slug } from "../../src/brand/knowledge.ts";
+import { agentKnowledge, applyPermissions, decideEntry, guessCategory, importDocument, parseAccess, retireEntry, retireImport, roleAgents, splitDocument, writeVersion, type Slug } from "../../src/brand/knowledge.ts";
 import { expectDbError, freshDb } from "./helpers.ts";
 
 // Directive section 17: nothing reaches an agent unless the owner approved that exact version for it; private stays private.
@@ -228,5 +228,25 @@ describe("shorthand names and SAIF Studio", () => {
     // An access line inside a section the source marks private never shares it.
     expect(splitDocument("# Money (private)\n\nRecommended access: all agents.\n\nFigures.")[0]!.recommendation).toMatchObject({ status: "ambiguous", agents: [] });
     expect(splitDocument("# Notes\n\nPRIVATE - do not share.\n\nRecommended access: ChatGPT, Claude.")[0]!.recommendation.agents).toEqual([]);
+  });
+});
+
+describe("retire a whole import", () => {
+  it("retires only the drafts of one source, needs the owner and the count they saw, and logs it", async () => {
+    const doc = ["# Alpha\nRecommended access: ChatGPT\nA.", "# Beta\nB.", "# Gamma\nRecommended access: Claude\nC."].join("\n\n");
+    await tx(() => importDocument(db, owner.id, doc, "Old import"));
+    await tx(() => importDocument(db, owner.id, "# Other\nO.", "Keep me"));
+    const g = await one("SELECT entry_key, version FROM brand_memory_entries WHERE source_doc = 'Old import' AND title = 'Gamma' AND is_current");
+    await tx(() => applyPermissions(db, owner, [{ key: g.entry_key, version: g.version, agents: ["editorial_director"] }]));
+    await expectDbError(tx(() => retireImport(db, admin, "Old import", 2)), /Only the owner/);
+    await expectDbError(tx(() => retireImport(db, owner, "Old import", 3)), /now has 2 drafts, not 3.*Nothing was retired/);
+    expect(await tx(() => retireImport(db, owner, "Old import", 2))).toMatchObject({ retired: 2, approvedKept: 1 });
+    const st = (await db.query("SELECT source_doc, title, status FROM brand_memory_entries WHERE source_doc IN ('Old import','Keep me') AND is_current ORDER BY title")).rows;
+    expect(st.map((r) => `${r.title}:${r.status}`)).toEqual(["Alpha:retired", "Beta:retired", "Gamma:approved", "Other:draft"]);
+    // What agents read is unchanged.
+    expect((await agentKnowledge(db, "editorial_director")).filter((k) => k.sourceDoc === "Old import").map((k) => k.title)).toEqual(["Gamma"]);
+    expect((await one("SELECT detail FROM audit_log WHERE action = 'brand_import_retired' ORDER BY id DESC LIMIT 1")).detail).toMatchObject({ retired: 2, approvedKept: 1 });
+    expect(Number((await one("SELECT count(*) FROM audit_log WHERE action = 'brand_entry_retired' AND detail->>'source' = 'Old import'")).count)).toBe(2);
+    await expectDbError(tx(() => retireImport(db, owner, "Old import", 0)), /no drafts left/);
   });
 });

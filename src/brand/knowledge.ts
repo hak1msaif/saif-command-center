@@ -357,6 +357,26 @@ export async function retireEntry(db: Db, user: { id: string; role: string }, ke
   await audit(db, user.id, "brand_entry_retired", key, { version: r.rows[0].version });
 }
 
+/**
+ * Retires every draft from one imported document in one step. Approved and private-approved entries are left alone, so
+ * nothing an agent can read today changes. The owner confirms the number of drafts they saw; if it differs (a new import
+ * or an approval since), nothing is retired.
+ */
+export async function retireImport(db: Db, user: { id: string; role: string }, source: string, expected: number) {
+  if (user.role !== "owner") throw fail("Only the owner can retire brand knowledge");
+  if (!source.trim()) throw fail("Pick a document first");
+  const drafts = (await db.query(
+    "SELECT id, entry_key, version FROM brand_memory_entries WHERE source_doc = $1 AND is_current AND status = 'draft' ORDER BY entry_key FOR UPDATE", [source])).rows;
+  if (!drafts.length) throw fail("That document has no drafts left to retire");
+  if (drafts.length !== expected) throw fail(`That document now has ${drafts.length} drafts, not ${expected}. Nothing was retired; reload and try again.`);
+  const batch = (await db.query("SELECT gen_random_uuid()::text AS id")).rows[0].id as string;
+  await db.query("UPDATE brand_memory_entries SET status = 'retired', retired_at = now() WHERE id = ANY($1::uuid[])", [drafts.map((d) => d.id)]);
+  for (const d of drafts) await audit(db, user.id, "brand_entry_retired", d.entry_key, { version: d.version, batch, source });
+  const kept = Number((await db.query("SELECT count(*) FROM brand_memory_entries WHERE source_doc = $1 AND is_current AND status = 'approved'", [source])).rows[0].count);
+  await audit(db, user.id, "brand_import_retired", source, { batch, retired: drafts.length, approvedKept: kept });
+  return { retired: drafts.length, approvedKept: kept, batch };
+}
+
 export interface AgentKnowledge { entryKey: string; version: number; category: string; title: string | null; body: string; sourceDoc: string | null; sourceRef: string | null; approvedAt: Date; sha256: string }
 
 /** The only path from the knowledge base to an agent. */
