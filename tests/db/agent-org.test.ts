@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ProviderError, type AgentProvider, type ModelRequest, type ModelResult } from "../../src/agents/provider.ts";
 import { approveAgentVersion, createAgentVersion } from "../../src/agents/queue.ts";
 import { sendOrgMessage } from "../../src/agents/org.ts";
-import { runAgentTasks } from "../../src/agents/runner.ts";
+import { agentHousekeeping, readyProviders, runAgentTasks } from "../../src/agents/runner.ts";
 import { expectDbError, freshDb } from "./helpers.ts";
 
 // Directive section 18 + Chief's Dec 15 request: agents exchange assignments and reports through the War Room, Hakim talks
@@ -105,5 +105,24 @@ describe("AI organization conversations", () => {
 
   it("only the owner can message the organization", async () => {
     await expectDbError(tx(() => sendOrgMessage(db, { id: owner.id, role: "admin" }, { to: "all", body: "hi" })), /Only the owner/);
+  });
+});
+
+describe("worker lanes (one per provider, so agents answer in parallel)", () => {
+  it("a lane only claims its own provider's tasks, and bookkeeping runs once for all lanes", async () => {
+    const { threadId } = await tx(() => sendOrgMessage(db, owner, { to: "all", body: "TEST: lanes.", isTest: true }));
+    const status = async () => Object.fromEntries((await db.query(
+      `SELECT a.provider::text AS p, t.status::text AS s FROM agent_tasks t JOIN ai_agents a ON a.id = t.agent_id WHERE t.thread_id = $1`, [threadId])).rows.map((r) => [r.p, r.s]));
+    await agentHousekeeping(db);
+    expect(await readyProviders(db)).toEqual(expect.arrayContaining(["anthropic", "openai", "xai"]));
+    const before = grok.calls.length;
+    const lane = await runAgentTasks(db, { providers, limit: 5, monthlyCapUsd: 25, provider: "xai", skipHousekeeping: true });
+    expect(lane.ran.length).toBeGreaterThanOrEqual(1);
+    expect(grok.calls.length - before).toBe(lane.ran.length);
+    expect(await status()).toMatchObject({ xai: "completed", openai: "ready", anthropic: "ready" });
+    await runAgentTasks(db, { providers, limit: 5, monthlyCapUsd: 25, provider: "openai", skipHousekeeping: true });
+    await runAgentTasks(db, { providers, limit: 5, monthlyCapUsd: 25, provider: "anthropic", skipHousekeeping: true });
+    expect(await status()).toMatchObject({ xai: "completed", openai: "completed", anthropic: "completed" });
+    expect(await readyProviders(db)).not.toContain("xai");
   });
 });

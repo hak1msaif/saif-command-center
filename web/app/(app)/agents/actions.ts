@@ -118,24 +118,39 @@ export async function decideAgentResult(f: FormData): Promise<void> {
   done(back, "decided", note);
 }
 
-/** Hakim writes to one agent or to the whole organization, in a new or an existing conversation. */
-export async function sendMessage(f: FormData): Promise<void> {
+export type ChatResult = { ok: true; threadId: string; sent: number } | { ok: false; error: string };
+
+/** Hakim writes to one agent or to the whole organization, in a new or an existing conversation. Called from the live
+ *  conversation view without a page reload; the worker picks the message up within seconds. */
+export async function sendChat(input: { thread?: string | null; to: string; body: string; title?: string | null; test?: boolean }): Promise<ChatResult> {
   const user = await requireUser("owner");
-  const back = backOf(f);
-  const to = String(f.get("to") ?? "");
-  const r = await run(back, async (c) => {
+  const body = String(input.body ?? "").replace(/\r\n/g, "\n").trim().slice(0, 8000);
+  if (!body) return { ok: false, error: "Write a message first." };
+  const thread = String(input.thread ?? "");
+  if (thread && !/^[0-9a-f-]{36}$/i.test(thread)) return { ok: false, error: "Conversation not found." };
+  const to = String(input.to ?? "");
+  const c = await db().connect();
+  try {
+    await c.query("BEGIN");
     const out = await sendOrgMessage(c, user, {
-      threadId: String(f.get("thread") ?? "") || null,
-      title: String(f.get("title") ?? "").slice(0, 200) || null,
+      threadId: thread || null,
+      title: String(input.title ?? "").trim().slice(0, 200) || null,
       to: to === "all" ? "all" : (ORG_AGENTS.includes(to as OrgAgent) ? to as OrgAgent : "all"),
-      body: String(f.get("body") ?? "").slice(0, 8000),
-      isTest: f.get("test") === "1",
+      body,
+      isTest: !!input.test,
     });
     await nudgeWorker(c);
-    return out;
-  });
-  revalidatePath("/agents");
-  redirect(`/agents?sent=${r.tasks.length}&thread=${r.threadId}#t-${r.threadId}`);
+    await c.query("COMMIT");
+    return { ok: true, threadId: out.threadId, sent: out.tasks.length };
+  } catch (e) {
+    await c.query("ROLLBACK").catch(() => {});
+    const err = e as { code?: string; message?: string };
+    if (["P0001", "23514", "23001", "23505", "22P02"].includes(err.code ?? "")) return { ok: false, error: err.message ?? "Not allowed" };
+    console.error("sendChat failed", e);
+    return { ok: false, error: "Couldn't send. Try again in a moment." };
+  } finally {
+    c.release();
+  }
 }
 
 /** Hakim accepts or rejects a draft one of his AI chats submitted through the connector. */

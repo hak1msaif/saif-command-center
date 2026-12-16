@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "../db";
+import { fmtDate } from "../format";
 
 /** AI War Room data. Reads only; whether a provider key exists is reported as a yes/no, never the key. */
 
@@ -80,32 +81,55 @@ export async function draftableContent(): Promise<Array<{ code: string; title: s
 
 export interface ThreadMessage {
   id: number; type: string; from: string; fromAgent: boolean; to: string; body: string; title: string | null; deliverableTitle: string | null;
-  deliverable: string | null; taskCode: string | null; createdAt: Date;
+  deliverable: string | null; taskCode: string | null; when: string;
 }
-export interface ThreadRow { id: string; title: string; isTest: boolean; createdAt: Date; open: number; costUsd: number; messages: ThreadMessage[] }
+/** An agent's unfinished part in a conversation, shown as "thinking…", "queued" or why it is stuck. */
+export interface ThreadWork { id: string; agent: string; kind: string; status: string; note: string | null; since: string }
+export interface ThreadRow { id: string; title: string; isTest: boolean; when: string; open: number; costUsd: number; messages: ThreadMessage[]; work: ThreadWork[] }
 
-/** Most recent conversations with their messages, oldest message first. */
+const OPEN_IN_THREAD = "('pending','ready','running','blocked','failed')";
+
+/** Changes whenever a message is added or a conversation task changes state; the War Room polls with it and gets 204 when equal. */
+export async function threadsStamp(): Promise<string> {
+  const r = (await db().query(
+    `SELECT (SELECT coalesce(max(id), 0) FROM agent_messages)::text || ':' || (SELECT count(*) FROM agent_threads)::text || ':' ||
+            coalesce((SELECT md5(string_agg(id::text || status::text || coalesce(next_attempt_at::text, '') || attempts::text, ',' ORDER BY id))
+                      FROM agent_tasks WHERE thread_id IS NOT NULL AND status IN ${OPEN_IN_THREAD}), '-') AS v`)).rows[0];
+  return String(r.v);
+}
+
+/** Most recent conversations with their messages (oldest first) and what each agent is still working on. */
 export async function agentThreads(limit = 15): Promise<ThreadRow[]> {
   const threads = (await db().query(
     `SELECT t.id, t.title, t.is_test AS "isTest", t.created_at AS "createdAt",
-            (SELECT count(*)::int FROM agent_tasks k WHERE k.thread_id = t.id AND k.status IN ('pending','ready','running','blocked','failed')) AS open,
+            (SELECT count(*)::int FROM agent_tasks k WHERE k.thread_id = t.id AND k.status IN ${OPEN_IN_THREAD}) AS open,
             (SELECT coalesce(sum(k.cost_usd), 0)::float FROM agent_tasks k WHERE k.thread_id = t.id) AS "costUsd",
             greatest(t.created_at, (SELECT max(created_at) FROM agent_messages m WHERE m.thread_id = t.id)) AS last
      FROM agent_threads t ORDER BY last DESC LIMIT $1`, [limit])).rows;
   if (!threads.length) return [];
+  const ids = threads.map((t) => t.id);
   const msgs = (await db().query(
     `SELECT m.id, m.thread_id, m.message_type AS type, m.payload, m.created_at AS "createdAt", m.to_all,
             fa.display_name AS from_agent, fu.display_name AS from_user, ta.display_name AS to_agent, tu.display_name AS to_user
      FROM agent_messages m LEFT JOIN ai_agents fa ON fa.id = m.from_agent_id LEFT JOIN app_users fu ON fu.id = m.from_user_id
        LEFT JOIN ai_agents ta ON ta.id = m.to_agent_id LEFT JOIN app_users tu ON tu.id = m.to_user_id
-     WHERE m.thread_id = ANY($1) ORDER BY m.id`, [threads.map((t) => t.id)])).rows;
+     WHERE m.thread_id = ANY($1) ORDER BY m.id`, [ids])).rows;
+  const work = (await db().query(
+    `SELECT k.id, k.thread_id, a.display_name AS agent, k.kind, k.status::text AS status, k.blocked_reason, k.last_error, k.next_attempt_at, k.created_at
+     FROM agent_tasks k JOIN ai_agents a ON a.id = k.agent_id
+     WHERE k.thread_id = ANY($1) AND k.status IN ${OPEN_IN_THREAD} ORDER BY k.created_at`, [ids])).rows;
   return threads.map((t) => ({
-    id: t.id, title: t.title, isTest: t.isTest, createdAt: t.createdAt, open: t.open, costUsd: t.costUsd,
+    id: t.id, title: t.title, isTest: t.isTest, when: fmtDate(t.createdAt, true), open: t.open, costUsd: t.costUsd,
     messages: msgs.filter((m) => m.thread_id === t.id).map((m) => ({
-      id: Number(m.id), type: m.type, createdAt: m.createdAt, fromAgent: !!m.from_agent,
+      id: Number(m.id), type: m.type, when: fmtDate(m.createdAt, true), fromAgent: !!m.from_agent,
       from: m.from_agent ?? m.from_user ?? "?", to: m.to_all ? "Everyone" : m.to_agent ?? m.to_user ?? "?",
       body: String(m.payload?.body ?? m.payload?.reply ?? m.payload?.instructions ?? ""), title: m.payload?.title ?? null,
       deliverableTitle: m.payload?.deliverable_title || null, deliverable: m.payload?.deliverable || null, taskCode: m.payload?.task_code ?? null,
+    })),
+    work: work.filter((k) => k.thread_id === t.id).map((k) => ({
+      id: k.id, agent: k.agent, kind: k.kind, status: k.status, since: fmtDate(k.created_at, true),
+      note: k.status === "blocked" ? k.blocked_reason : k.status === "failed" ? k.last_error
+        : k.status === "ready" && k.last_error && new Date(k.next_attempt_at) > new Date() ? `${k.last_error} (next try ${fmtDate(k.next_attempt_at, true)})` : null,
     })),
   }));
 }

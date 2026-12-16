@@ -20,6 +20,11 @@ export interface RunOptions {
   limit?: number;
   /** Monthly spend cap per provider in USD (Hakim's limit: $25 each). */
   monthlyCapUsd?: number;
+  /** Only claim tasks of agents on this provider. The worker runs one lane per provider at a time, so a provider's monthly cap
+   *  is still checked one call at a time while Claude, ChatGPT and Grok answer in parallel. */
+  provider?: string;
+  /** Skip the queue bookkeeping (dependencies, lost runs, deadlines); the caller ran agentHousekeeping() once for all lanes. */
+  skipHousekeeping?: boolean;
 }
 
 export interface RunSummary { promoted: number; blockedByDeps: number; recovered: number; expired: number; ran: Array<{ task: string; outcome: string }>; failures: string[] }
@@ -33,11 +38,16 @@ export async function hasAgentWork(db: Db, now = new Date()): Promise<boolean> {
   return !!(await db.query("SELECT 1 FROM agent_tasks WHERE status IN ('pending','running') OR (status = 'ready' AND next_attempt_at <= $1) LIMIT 1", [now])).rowCount;
 }
 
-export async function runAgentTasks(db: Db, opts: RunOptions): Promise<RunSummary> {
-  const now = opts.now ?? new Date();
-  const cap = opts.monthlyCapUsd ?? 25;
-  const out: RunSummary = { promoted: 0, blockedByDeps: 0, recovered: 0, expired: 0, ran: [], failures: [] };
+/** Providers that have a task ready to run now (one worker lane each). */
+export async function readyProviders(db: Db, now = new Date()): Promise<string[]> {
+  return (await db.query(
+    `SELECT DISTINCT a.provider::text AS p FROM agent_tasks t JOIN ai_agents a ON a.id = t.agent_id
+     WHERE t.status = 'ready' AND t.next_attempt_at <= $1 ORDER BY 1`, [now])).rows.map((r) => r.p);
+}
 
+/** Queue bookkeeping: dependencies, runs the worker lost, deadlines. Safe to run often; touches only rows that need it. */
+export async function agentHousekeeping(db: Db, now = new Date()): Promise<Pick<RunSummary, "promoted" | "blockedByDeps" | "recovered" | "expired">> {
+  const out = { promoted: 0, blockedByDeps: 0, recovered: 0, expired: 0 };
   out.blockedByDeps = (await db.query(
     `UPDATE agent_tasks t SET status = 'blocked', blocked_reason = 'A task it depends on failed or was cancelled'
      WHERE status = 'pending' AND EXISTS (SELECT 1 FROM agent_task_dependencies d JOIN agent_tasks x ON x.id = d.depends_on_id
@@ -53,6 +63,14 @@ export async function runAgentTasks(db: Db, opts: RunOptions): Promise<RunSummar
   out.expired = (await db.query(
     "UPDATE agent_tasks SET status = 'failed', last_error = 'Deadline passed before the task could run' WHERE status IN ('pending', 'ready') AND deadline_at < $1",
     [now])).rowCount ?? 0;
+  return out;
+}
+
+export async function runAgentTasks(db: Db, opts: RunOptions): Promise<RunSummary> {
+  const now = opts.now ?? new Date();
+  const cap = opts.monthlyCapUsd ?? 25;
+  const out: RunSummary = { promoted: 0, blockedByDeps: 0, recovered: 0, expired: 0, ran: [], failures: [] };
+  if (!opts.skipHousekeeping) Object.assign(out, await agentHousekeeping(db, now));
 
   for (let i = 0; i < (opts.limit ?? 2); i++) {
     const claimed = await claim(db, opts, now, cap);
@@ -78,8 +96,8 @@ async function claim(db: Db, opts: RunOptions, now: Date, cap: number): Promise<
               a.id AS agent_id, a.slug, a.provider::text AS provider, a.is_enabled, a.active_version_id,
               v.instructions, v.model, v.model_params, v.max_tokens_per_run, v.daily_budget_usd
        FROM agent_tasks t JOIN ai_agents a ON a.id = t.agent_id LEFT JOIN ai_agent_versions v ON v.id = a.active_version_id
-       WHERE t.status = 'ready' AND t.next_attempt_at <= $1
-       ORDER BY t.priority, t.created_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED`, [now])).rows[0];
+       WHERE t.status = 'ready' AND t.next_attempt_at <= $1 AND ($2::text IS NULL OR a.provider::text = $2)
+       ORDER BY t.priority, t.created_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED`, [now, opts.provider ?? null])).rows[0];
     if (!t) { await db.query("COMMIT"); return "none"; }
     const base = { id: t.id, code: t.task_code } as Claimed;
     const block = async (reason: string) => {
