@@ -8,7 +8,8 @@
  *   tiktok     every 6 h (once signed in)
  *   youtube    every 6 h (once signed in); daily Analytics for newest 10 over 28 days
  *   studio     outbox every 2 min, polling fallback every 15 min; only when STUDIO_BASE_URL + STUDIO_OUTBOUND_SECRET are set
- *   agents     every 2 min while tasks are queued (src/agents/runner.ts); results wait for the owner, nothing is published
+ *   agents     own loop every 5 s while tasks are queued, one lane per provider so Claude, ChatGPT and Grok answer in parallel
+ *              (src/agents/runner.ts); results wait for the owner, nothing is published
  */
 import pg from "pg";
 import { describe } from "../src/connectors/http.ts";
@@ -24,14 +25,15 @@ import { detectDataQuality } from "../src/quality/detect.ts";
 import { cacheThumbnails } from "../src/media/thumbnails.ts";
 import { studioFromEnv } from "../src/studio/client.ts";
 import { drainOutbox, reconcileJobs } from "../src/studio/outbox.ts";
-import { hasAgentWork, runAgentTasks } from "../src/agents/runner.ts";
+import { agentHousekeeping, hasAgentWork, readyProviders, runAgentTasks } from "../src/agents/runner.ts";
 import { AnthropicProvider } from "../src/agents/providers/anthropic.ts";
 import { OpenAICompatibleProvider } from "../src/agents/providers/openai.ts";
 import type { AgentProvider } from "../src/agents/provider.ts";
 
 const env = process.env;
 if (!env.DATABASE_URL) throw new Error("DATABASE_URL is required");
-const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 3 });
+// Connections: the sync loop uses one, the agent loop one for bookkeeping plus one per provider lane (at most 4).
+const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 8 });
 const SITE = env.PUBLIC_BASE_URL || "https://app.closingsaif.com";
 
 interface Job { name: string; everyMin: number; lockId: number; provider?: string; run: (db: pg.PoolClient, now: Date) => Promise<unknown> | null }
@@ -102,8 +104,7 @@ const providers: Partial<Record<AgentProvider["name"], AgentProvider>> = {
   ...(env.OPENAI_API_KEY ? { openai: new OpenAICompatibleProvider("openai", env.OPENAI_API_KEY) } : {}),
   ...(env.XAI_API_KEY ? { xai: new OpenAICompatibleProvider("xai", env.XAI_API_KEY) } : {}),
 };
-const agents = async (db: pg.PoolClient, now: Date) =>
-  (await hasAgentWork(db, now)) ? runAgentTasks(db, { providers, now, limit: 2, monthlyCapUsd: Number(env.AI_MONTHLY_CAP_USD) || 25 }) : "idle";
+const monthlyCapUsd = Number(env.AI_MONTHLY_CAP_USD) || 25;
 
 const JOBS: Job[] = [
   { name: "instagram:hourly", everyMin: 60, lockId: 7101, run: instagram(50, 25) },
@@ -124,10 +125,71 @@ const JOBS: Job[] = [
   // was missed. Skipped until Studio is configured.
   { name: "studio:outbox", everyMin: 2, lockId: 7601, run: (db) => { const c = studioFromEnv(); return c ? drainOutbox(db, c, { limit: 20 }) : null; } },
   { name: "studio:reconcile", everyMin: 15, lockId: 7602, run: (db) => { const c = studioFromEnv(); return c ? reconcileJobs(db, c, { limit: 10 }) : null; } },
-  // Agent tasks: at most 2 model calls per pass, each bounded by its task's timeout. Idle passes are logged as skipped; a new
-  // task from the dashboard writes a "sync requested" row so it starts within a minute.
-  { name: "agents", everyMin: 2, lockId: 7701, run: agents },
 ];
+
+/**
+ * Agent tasks run outside the sync loop so a long Instagram or YouTube pass never holds up a reply. Every 5 seconds, while
+ * anything is queued, the loop does the queue bookkeeping once and starts a lane for each provider with a ready task that
+ * isn't already running. A lane runs up to 3 tasks one after another, each bounded by its task's timeout, the agent's daily
+ * budget and the provider's monthly cap. Lanes hold an advisory lock (7711+) so a second worker can't double-run a provider;
+ * bookkeeping holds 7701. Only lanes that ran something are logged.
+ */
+const AGENT_LANE_LOCK: Record<string, number> = { anthropic: 7711, openai: 7712, xai: 7713, internal: 7714 };
+const lanes = new Map<string, Promise<void>>();
+
+async function agentLane(provider: string) {
+  const lockId = AGENT_LANE_LOCK[provider];
+  if (!lockId) return;
+  const db = await pool.connect();
+  try {
+    if (!(await db.query("SELECT pg_try_advisory_lock($1) AS ok", [lockId])).rows[0].ok) return;
+    const started = Date.now();
+    try {
+      const result = await runAgentTasks(db, { providers, now: new Date(), limit: 3, monthlyCapUsd, provider, skipHousekeeping: true });
+      if (result.ran.length) {
+        await log(result.failures.length ? "warn" : "info", "job done", {
+          job: `agents:${provider}`, ms: Date.now() - started, outcome: result.failures.length ? "partial" : "success",
+          failures: result.failures.length, errors: result.failures.slice(0, 3), result,
+        });
+      }
+    } catch (e) {
+      await log("error", "job failed", { job: `agents:${provider}`, ms: Date.now() - started, error: describe(e) });
+    } finally {
+      await db.query("SELECT pg_advisory_unlock($1)", [lockId]);
+    }
+  } finally {
+    db.release();
+  }
+}
+
+async function agentPass() {
+  const db = await pool.connect();
+  let ready: string[] = [];
+  try {
+    if (!(await hasAgentWork(db))) return;
+    if (!(await db.query("SELECT pg_try_advisory_lock(7701) AS ok")).rows[0].ok) return;
+    try {
+      await agentHousekeeping(db);
+      ready = await readyProviders(db);
+    } finally {
+      await db.query("SELECT pg_advisory_unlock(7701)");
+    }
+  } finally {
+    db.release();
+  }
+  for (const p of ready) {
+    if (lanes.has(p)) continue;
+    lanes.set(p, agentLane(p).catch((e) => log("error", "agent lane failed", { provider: p, error: describe(e) })).finally(() => lanes.delete(p)));
+  }
+}
+
+async function agentLoop() {
+  while (!stopping) {
+    try { await agentPass(); } catch (e) { await log("error", "agent pass failed", { error: describe(e) }); }
+    for (let i = 0; i < 5 && !stopping; i++) await new Promise((r) => setTimeout(r, 1000));
+  }
+  await Promise.allSettled(lanes.values());
+}
 
 /** Whether a job is due. Runs are persisted in system_logs so restarts don't re-run everything; a job that was
  *  skipped (not configured / not connected yet) is re-checked every 5 minutes so a new sign-in is picked up quickly. */
@@ -173,7 +235,7 @@ async function tick() {
         const p = job.run(db, new Date());
         if (p === null) { await log("info", "job skipped", { job: job.name, reason: "not configured" }); continue; }
         const result = await p;
-        if (result === "not connected" || result === "idle") await log("info", "job skipped", { job: job.name, reason: result === "idle" ? "nothing to do" : "not connected" });
+        if (result === "not connected") await log("info", "job skipped", { job: job.name, reason: "not connected" });
         else {
           // outcome: success = every item worked; partial = the job ran but some items failed (see errors).
           const failures = failuresOf(result);
@@ -204,9 +266,11 @@ async function tick() {
 let stopping = false;
 process.on("SIGTERM", () => { stopping = true; });
 process.on("SIGINT", () => { stopping = true; });
-await log("info", "worker started", { jobs: JOBS.map((j) => `${j.name}/${j.everyMin}m`) });
+await log("info", "worker started", { jobs: [...JOBS.map((j) => `${j.name}/${j.everyMin}m`), "agents/5s"] });
+const agentsDone = agentLoop();
 while (!stopping) {
   try { await tick(); } catch (e) { await log("error", "tick failed", { error: describe(e) }); }
   for (let i = 0; i < 60 && !stopping; i++) await new Promise((r) => setTimeout(r, 1000));
 }
+await agentsDone;
 await pool.end();
