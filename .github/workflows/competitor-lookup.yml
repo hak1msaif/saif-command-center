@@ -1,0 +1,35 @@
+# Read-only: checks Instagram handles through Business Discovery (the official call the competitor read uses) and writes
+# a table to the job page. Nothing is stored anywhere. Runs on demand, or when .github/competitor-lookup/handles.txt changes.
+name: Competitor lookup
+on:
+  workflow_dispatch:
+    inputs:
+      handles:
+        description: "Instagram handles, separated by spaces or commas (empty = the handles file)"
+        default: ""
+  push:
+    paths: [".github/competitor-lookup/handles.txt"]
+permissions:
+  contents: read
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Look up handles
+        env:
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          META_APP_ID: "1195701406363625"
+          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+          INSTAGRAM_USER_ID: "17841404198468552"
+          HANDLES: ${{ inputs.handles }}
+        run: |
+          set -o pipefail
+          if [ -n "$HANDLES" ]; then printf '%s\n' "$HANDLES" > /tmp/handles.txt; else cp .github/competitor-lookup/handles.txt /tmp/handles.txt; fi
+          { echo '## Competitor lookup'; npx tsx scripts/competitor-lookup.ts --file /tmp/handles.txt; } | tee -a "$GITHUB_STEP_SUMMARY"
