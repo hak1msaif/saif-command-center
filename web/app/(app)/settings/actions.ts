@@ -5,6 +5,7 @@ import { db } from "../../../lib/db";
 import { requireUser } from "../../../lib/session";
 import type { Goals } from "../../../lib/data/settings";
 import { revokeConnection } from "../../../../src/mcp/oauth";
+import { parseTargets, saveTargets } from "../../../../src/metrics/targets";
 
 export async function saveGoals(form: FormData): Promise<void> {
   const user = await requireUser("owner");
@@ -31,4 +32,13 @@ export async function disconnectChat(form: FormData): Promise<void> {
   await db().query("INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id) VALUES ($1, 'mcp_connection_disconnected', 'mcp_grant', $2)", [user.id, id]);
   revalidatePath("/settings");
   redirect("/settings?disconnected=1#ai-chats");
+}
+
+export async function saveTargetsAction(form: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const p = parseTargets(Object.fromEntries(["originalsPerDayMin", "originalsPerDayMax", "variantsPerOriginal", "youtubeLongPerWeek"].map((k) => [k, form.get(k)])));
+  if (!p.ok) redirect(`/settings?error=${encodeURIComponent(p.error)}#targets`);
+  await saveTargets(db(), user, p.targets);
+  revalidatePath("/", "layout");
+  redirect("/settings?targets=1#targets");
 }

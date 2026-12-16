@@ -132,7 +132,7 @@ describe("MCP tools", () => {
 
   it("lists read tools for everyone and draft tools only when approved", async () => {
     const names = (r: { tools: Array<{ name: string }> }) => r.tools.map((t) => t.name).sort();
-    const reads = ["get_audience", "get_brand_knowledge", "get_content", "get_follower_growth", "get_platform_overview", "get_trial_reel_results", "get_video_performance",
+    const reads = ["get_audience", "get_brand_knowledge", "get_breakouts", "get_content", "get_follower_growth", "get_platform_overview", "get_production_targets", "get_trial_reel_results", "get_video_performance",
       "get_war_room_conversation", "list_content", "list_videos", "list_war_room_conversations"];
     expect(names(await call(who, "tools/list"))).toEqual([...reads, "propose_creative_assignment", "propose_script_draft", "propose_war_room_message"].sort());
     expect(names(await call(readOnly, "tools/list"))).toEqual(reads);

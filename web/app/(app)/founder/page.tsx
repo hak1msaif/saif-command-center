@@ -1,9 +1,11 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, CalendarDays, Clapperboard, FlaskConical, Gavel, MonitorPlay, Scissors, Send, Users, Video } from "lucide-react";
+import { AlertTriangle, ArrowRight, Rocket, Target, CalendarDays, Clapperboard, FlaskConical, Gavel, MonitorPlay, Scissors, Send, Users, Video } from "lucide-react";
 import { founderView, publishedLastWeek, scriptsToReview } from "../../../lib/data/founder";
 import { contentLibrary } from "../../../lib/data/content";
 import { currentUser } from "../../../lib/session";
 import { decisionInbox } from "../../../lib/data/decisions";
+import { breakoutRadar, productionProgress } from "../../../lib/data/trials";
+import { BreakoutList, TargetsPanel } from "../../../components/analytics-depth";
 import { PLATFORM_LABEL, fmtDate, fmtDuration, fmtNum } from "../../../lib/format";
 import { ASSIGNEES } from "../../../lib/production";
 import { Badge, ButtonLink, Card, CardHeader, EmptyState, PageHeader, cx } from "../../../components/ui";
@@ -22,13 +24,13 @@ const dayLabel = (ymd: string, today: string) => {
 
 export default async function FounderPage() {
   const since72h = new Date(Date.now() - 72 * 3_600_000);
-  const [f, scripts, pubs, trials, user, inbox] = await Promise.all([
+  const [f, scripts, pubs, trials, user, inbox, progress, radar] = await Promise.all([
     founderView(), scriptsToReview(), publishedLastWeek(),
     contentLibrary({ kind: "trial", start: since72h, end: new Date(), sort: "published", limit: 6 }),
-    currentUser(), decisionInbox(),
+    currentUser(), decisionInbox(), productionProgress(), breakoutRadar(72),
   ]);
   const first = user?.displayName?.split(" ")[0] ?? "";
-  const others = inbox.agentResults.length + inbox.chatDrafts.length + inbox.brand.reduce((n, b) => n + b.drafts, 0) + inbox.experiments.length;
+  const others = inbox.agentResults.length + inbox.chatDrafts.length + inbox.brand.reduce((n, b) => n + b.drafts, 0) + inbox.experiments.length + inbox.reelsToClassify;
   const decisions = scripts.length + f.needsYou.filter((c) => c.state !== "script_ready_for_review").length + others;
   const pubTotal = pubs.reduce((s, p) => s + p.posts, 0);
   const pubTrials = pubs.reduce((s, p) => s + p.trials, 0);
@@ -72,6 +74,19 @@ export default async function FounderPage() {
             <p className="truncate text-2xs text-faint">{t.sub}</p>
           </Link>
         ))}
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card>
+          <CardHeader title={<span className="flex items-center gap-2"><Target className="size-4" /> Today against targets</span>}
+            action={<ButtonLink href="/trials#targets" variant="ghost">Last 7 days <ArrowRight className="size-3.5" /></ButtonLink>} />
+          <TargetsPanel p={progress} compact />
+        </Card>
+        <Card>
+          <CardHeader title={<span className="flex items-center gap-2"><Rocket className="size-4" /> Breakouts, last 72 hours</span>}
+            action={<ButtonLink href="/trials#breakouts" variant="ghost">All recent posts <ArrowRight className="size-3.5" /></ButtonLink>} />
+          <BreakoutList rows={radar} limit={5} onlyNotable />
+        </Card>
       </div>
 
       <div className="grid gap-4 xl:grid-cols-3">

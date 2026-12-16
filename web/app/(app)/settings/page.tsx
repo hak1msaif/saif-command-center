@@ -2,7 +2,8 @@ import { requireUser } from "../../../lib/session";
 import { getGoals } from "../../../lib/data/settings";
 import { TZ } from "../../../lib/format";
 import { Card, CardHeader, Notice, PageHeader, buttonCls } from "../../../components/ui";
-import { disconnectChat, saveGoals } from "./actions";
+import { disconnectChat, saveGoals, saveTargetsAction } from "./actions";
+import { getTargets } from "../../../../src/metrics/targets";
 import { db } from "../../../lib/db";
 import { mcpEndpoints } from "../../../lib/mcp";
 import { fmtDate } from "../../../lib/format";
@@ -12,9 +13,10 @@ export const metadata = { title: "Settings" };
 
 const LABEL = { combined: "Combined (all platforms)", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" } as const;
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string; disconnected?: string }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string; disconnected?: string; targets?: string; error?: string }> }) {
   const [user, { goals, saved }, sp] = await Promise.all([requireUser("viewer"), getGoals(), searchParams]);
   const owner = user.role === "owner";
+  const { targets, saved: targetsSaved } = await getTargets(db());
   const chats = owner ? await listConnections(db()) : [];
   const mcpUrl = mcpEndpoints().resource;
   const input = "h-8 w-full rounded-lg border border-line bg-sidebar px-2 text-xs outline-none focus:border-accent disabled:opacity-60";
@@ -22,6 +24,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     <div className="max-w-4xl space-y-4">
       <PageHeader title="Settings" />
       {sp.saved && <Notice tone="good">Goals saved.</Notice>}
+      {sp.targets && <Notice tone="good">Production targets saved.</Notice>}
+      {sp.error && <Notice tone="warn">{sp.error}</Notice>}
       {sp.disconnected && <Notice tone="good">Disconnected. That chat can no longer reach the Command Center.</Notice>}
       <Card>
         <div id="goals" />
@@ -36,6 +40,23 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </div>
           ))}
           {owner ? <button className={buttonCls("primary")}>Save goals</button> : <p className="text-xs text-muted">Only the owner can change goals.</p>}
+        </form>
+      </Card>
+      <Card>
+        <div id="targets" />
+        <CardHeader title="Production targets" subtitle={targetsSaved ? "Trial Lab and the Founder Dashboard measure published output against these. They never schedule or assign work." : "Not saved yet: the defaults below are in use."} />
+        <form action={saveTargetsAction} className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+          {([
+            ["originalsPerDayMin", "Originals per day, fewest", targets.originalsPerDayMin, 50],
+            ["originalsPerDayMax", "Originals per day, most", targets.originalsPerDayMax, 50],
+            ["variantsPerOriginal", "Trial Reel variants per original", targets.variantsPerOriginal, 10],
+            ["youtubeLongPerWeek", "Long-form YouTube videos per week", targets.youtubeLongPerWeek, 14],
+          ] as const).map(([k, label, v, max]) => (
+            <label key={k} className="text-xs">{label}
+              <input name={k} type="number" min={0} max={max} step={1} required defaultValue={v} className={`${input} mt-1`} disabled={!owner} />
+            </label>
+          ))}
+          <div className="sm:col-span-4">{owner ? <button className={buttonCls("primary")}>Save targets</button> : <p className="text-xs text-muted">Only the owner can change targets.</p>}</div>
         </form>
       </Card>
       {owner && (

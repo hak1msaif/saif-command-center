@@ -2,6 +2,12 @@ import "server-only";
 import { db } from "../db";
 import { latestValueSql, snapshotJoinSql } from "./metrics";
 import { AGE_BUCKETS } from "../../../src/metrics/trials";
+import { productionProgress as progressOf } from "../../../src/metrics/targets";
+import { breakoutRadar as radarOf } from "../../../src/metrics/breakouts";
+import { experimentEvidence as evidenceOf, unclassifiedReels as unclassifiedOf } from "../../../src/trials/decisions";
+export type { RadarRow } from "../../../src/metrics/breakouts";
+export type { Progress, ProductionTargets } from "../../../src/metrics/targets";
+export type { Evidence } from "../../../src/trials/decisions";
 
 export interface TrialClassification {
   trials: number; firstTrial: Date | null; lastTrial: Date | null; reels: number; reelsOnGrid: number; hiddenNotTrial: number;
@@ -18,12 +24,13 @@ export async function trialClassification(): Promise<TrialClassification> {
   )).rows[0];
   const audit = (await db().query(
     `SELECT l.created_at, l.detail, coalesce(u.display_name, l.actor_service) AS who FROM audit_log l LEFT JOIN app_users u ON u.id = l.actor_user_id
-     WHERE l.action ILIKE '%trial%' ORDER BY l.created_at DESC LIMIT 1`,
+     WHERE l.action = 'confirm_hidden_reels_as_trials' ORDER BY l.created_at DESC LIMIT 1`,
   )).rows[0];
-  const after = audit
-    ? (await db().query(
-      `SELECT count(*)::int AS n FROM publications p WHERE p.platform = 'instagram' AND p.media_kind = 'reel' AND p.published_at > $1 AND NOT p.is_trial_reel`, [audit.created_at],
-    )).rows[0].n : 0;
+  // Reels the live API returned that nobody has classified yet (the API has no Trial Reel flag).
+  const after = (await db().query(
+    `SELECT count(*)::int AS n FROM publications p JOIN social_accounts a ON a.id = p.social_account_id
+     WHERE a.is_owned AND p.platform = 'instagram' AND p.media_kind = 'reel' AND NOT p.is_trial_reel AND p.profile_grid_visible IS NULL`,
+  )).rows[0].n as number;
   return { ...r, confirmedAt: audit?.created_at ?? null, confirmedBy: audit?.who ?? null, confirmedDetail: audit?.detail ?? null, reelsAfterConfirmation: after };
 }
 
@@ -100,3 +107,8 @@ export async function experiments(): Promise<Experiment[]> {
 }
 
 export { recommend } from "../../../src/metrics/trials";
+
+export async function productionProgress() { return progressOf(db()); }
+export async function breakoutRadar(windowH = 72) { return radarOf(db(), { windowH }); }
+export async function unclassifiedReels(limit = 60) { return unclassifiedOf(db(), limit); }
+export async function experimentEvidence(id: string) { return evidenceOf(db(), { id }); }

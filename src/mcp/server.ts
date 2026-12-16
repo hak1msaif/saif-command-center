@@ -24,7 +24,7 @@ export function rateLimited(grantId: string, now = Date.now()): boolean {
 
 const SERVER_INSTRUCTIONS = `This is Hakim Saif's SAIF Media Command Center. You can read production content (scripts, briefs, status),
 brand knowledge Hakim approved for AI chats, AI War Room conversations, and analytics for his own Instagram, TikTok and YouTube accounts
-(platform totals, individual video performance, audience, follower growth and Trial Reel results). You cannot publish, approve, or change
+(platform totals, individual video performance, audience, follower growth, Trial Reel results, breakouts and production targets). You cannot publish, approve, or change
 anything directly: propose_* tools create drafts that wait for Hakim's approval in the War Room. Don't invent facts about Hakim; use brand
 knowledge. Analytics rules: quote numbers with the date they were observed; a null means the platform doesn't provide that number (never
 treat it as 0); compare videos at a similar age; combined follower counts are not unique people.`;
@@ -148,6 +148,20 @@ export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpS
     }),
     annotations: read,
   }, run("get_trial_reel_results", "saif:read", (a) => A.trialReelResults(db, a)));
+
+  server.registerTool("get_breakouts", {
+    title: "Breakout radar",
+    description: "Every post from the last hours (default 72) with its views against similar posts at the same age: breakout, above typical, typical, below typical, or not enough history. Uses real observations only.",
+    inputSchema: z.object({ hours: z.number().int().min(1).max(168).optional().describe("How far back to look, in hours (default 72)") }),
+    annotations: read,
+  }, run("get_breakouts", "saif:read", (a) => A.breakouts(db, a)));
+
+  server.registerTool("get_production_targets", {
+    title: "Production targets and output",
+    description: "Hakim's production targets (originals per day, Trial Reel variants per original, long-form YouTube per week) and what was actually published each day of the last week, per platform.",
+    inputSchema: z.object({}),
+    annotations: read,
+  }, run("get_production_targets", "saif:read", () => A.productionTargets(db)));
 
   if (who.scopes.includes("saif:propose")) {
     const draft = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
