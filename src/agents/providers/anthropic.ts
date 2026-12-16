@@ -23,7 +23,7 @@ export class AnthropicProvider implements AgentProvider {
           max_tokens: req.maxTokens,
           system: req.system,
           messages: [{ role: "user", content: req.prompt }],
-          output_config: { effort: req.effort ?? "medium", format: { type: "json_schema", schema: req.schema } },
+          output_config: { effort: req.effort ?? "medium", format: { type: "json_schema", schema: claudeSchema(req.schema) as Record<string, unknown> } },
           betas: ["server-side-fallback-2026-07-01"],
           fallbacks: "default",
         },
@@ -47,6 +47,27 @@ export class AnthropicProvider implements AgentProvider {
     }
     return { output, stopReason: stop, ...usage };
   }
+}
+
+const UNSUPPORTED = ["maxItems", "maxLength", "minLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"];
+
+/**
+ * Claude's structured outputs reject length and number limits (and minItems above 1). Those keywords are moved into the
+ * field's description so the model still sees them; the handler's zod schema enforces them on the answer afterwards.
+ */
+export function claudeSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(claudeSchema);
+  if (!schema || typeof schema !== "object") return schema;
+  const out: Record<string, unknown> = {};
+  const notes: string[] = [];
+  for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
+    if (UNSUPPORTED.includes(k) || (k === "minItems" && typeof v === "number" && v > 1)) notes.push(`${k} ${String(v)}`);
+    else out[k] = k === "properties" && v && typeof v === "object"
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([n, d]) => [n, claudeSchema(d)]))
+      : claudeSchema(v);
+  }
+  if (notes.length) out.description = [out.description, `Limits: ${notes.join(", ")}.`].filter(Boolean).join(" ");
+  return out;
 }
 
 /** Sorts SDK errors into retry / blocked / fatal. Messages never include the key. */

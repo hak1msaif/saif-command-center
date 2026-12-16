@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AnthropicProvider } from "../../src/agents/providers/anthropic.ts";
+import { AnthropicProvider, claudeSchema } from "../../src/agents/providers/anthropic.ts";
+import { OUTPUT_JSON_SCHEMA } from "../../src/agents/org.ts";
 
 // The request the worker sends to the Claude API, checked offline with a stand-in fetch.
 describe("Anthropic provider", () => {
@@ -30,5 +31,16 @@ describe("Anthropic provider", () => {
     await expect(refuse.complete({ model: "claude-opus-5-5", system: "", prompt: "x", schema: {}, maxTokens: 1000, timeoutMs: 5000 })).rejects.toMatchObject({ kind: "fatal", message: /declined/ });
     const broke = new AnthropicProvider("k", (async () => reply({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, 400)) as unknown as typeof fetch);
     await expect(broke.complete({ model: "claude-opus-5-5", system: "", prompt: "x", schema: {}, maxTokens: 1000, timeoutMs: 5000 })).rejects.toMatchObject({ kind: "blocked", message: /no credits/ });
+  });
+});
+
+describe("claudeSchema", () => {
+  it("strips limits Claude rejects and keeps them as notes", () => {
+    const json = JSON.stringify(claudeSchema(OUTPUT_JSON_SCHEMA));
+    for (const k of ["maxItems", "maxLength", "minLength", "minimum", "maximum"]) expect(json).not.toContain(`"${k}"`);
+    expect(json).toMatch(/Limits: maxItems 3/);
+    const t = claudeSchema({ type: "array", minItems: 1, maxItems: 5, items: { type: "string", maxLength: 4 } }) as any;
+    expect(t.minItems).toBe(1);
+    expect(t.items.description).toBe("Limits: maxLength 4.");
   });
 });

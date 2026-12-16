@@ -37,7 +37,7 @@ const outputSchema = z.object({
 });
 export type OrgOutput = z.infer<typeof outputSchema>;
 
-const OUTPUT_JSON_SCHEMA = {
+export const OUTPUT_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: ["reply", "message_type", "deliverable_title", "deliverable", "assignments"],
