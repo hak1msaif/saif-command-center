@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import type pg from "pg";
-import { HANDLERS } from "./handlers.ts";
+import { canonicalSha } from "./hash.ts";
+import { HANDLERS } from "./registry.ts";
 import { MODEL_PRICES, type Effort } from "./provider.ts";
 
 /**
@@ -10,12 +10,7 @@ import { MODEL_PRICES, type Effort } from "./provider.ts";
 type Db = pg.PoolClient | pg.Client;
 const fail = (m: string) => Object.assign(new Error(m), { code: "P0001" });
 
-/** sha256 of JSON with sorted keys, so the same input always has the same hash. */
-export function canonicalSha(v: unknown): string {
-  const norm = (x: unknown): unknown =>
-    Array.isArray(x) ? x.map(norm) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, norm((x as Record<string, unknown>)[k])])) : x;
-  return createHash("sha256").update(JSON.stringify(norm(v))).digest("hex");
-}
+export { canonicalSha };
 
 // ---------------------------------------------------------------- agent versions
 
@@ -78,20 +73,22 @@ export async function setAgentEnabled(db: Db, user: { id: string; role: string }
 
 // ---------------------------------------------------------------- tasks
 
-export interface NewTask { kind: string; args: Record<string, unknown>; priority?: "p0" | "p1" | "p2" | "p3"; dependsOn?: string[] }
+export interface NewTask { kind: string; args: Record<string, unknown>; agentSlug?: string; priority?: "p0" | "p1" | "p2" | "p3"; dependsOn?: string[] }
 
 /** A person assigns work to an agent. The input is captured now and never changes. */
 export async function createTask(db: Db, userId: string, t: NewTask) {
   const h = HANDLERS[t.kind];
   if (!h) throw fail("Unknown task kind");
-  const agent = (await db.query("SELECT id FROM ai_agents WHERE slug = $1", [h.agentSlug])).rows[0];
-  if (!agent) throw fail("Agent missing");
+  const slug = h.agentSlug ?? t.agentSlug;
+  if (h.agentSlug && t.agentSlug && t.agentSlug !== h.agentSlug) throw fail("That agent doesn't take this kind of task");
+  const agent = (await db.query("SELECT id FROM ai_agents WHERE slug = $1", [slug])).rows[0];
+  if (!agent) throw fail("Pick an agent");
   const built = await h.buildInput(db, t.args);
   const deps = [...new Set(t.dependsOn ?? [])];
   const row = (await db.query(
-    `INSERT INTO agent_tasks (agent_id, kind, title, status, priority, master_content_id, input, input_sha256, created_by_user)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, task_code`,
-    [agent.id, h.kind, built.title, deps.length ? "pending" : "ready", t.priority ?? "p2", built.masterContentId, JSON.stringify(built.input), canonicalSha(built.input), userId],
+    `INSERT INTO agent_tasks (agent_id, kind, title, status, priority, master_content_id, input, input_sha256, created_by_user, requires_approval)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, task_code`,
+    [agent.id, h.kind, built.title, deps.length ? "pending" : "ready", t.priority ?? "p2", built.masterContentId, JSON.stringify(built.input), canonicalSha(built.input), userId, h.requiresApproval],
   )).rows[0];
   for (const d of deps) await db.query("INSERT INTO agent_task_dependencies (task_id, depends_on_id) VALUES ($1, $2)", [row.id, d]);
   await db.query("INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id, detail) VALUES ($1, 'agent_task_created', 'agent_task', $2, $3)",
@@ -132,7 +129,7 @@ export async function decideTask(db: Db, user: { id: string; role: string }, tas
   let note = "Discarded by the owner";
   if (decision === "accept") {
     const h = HANDLERS[t.kind];
-    if (!h) throw fail("Unknown task kind");
+    if (!h?.apply) throw fail("This kind of result has nothing to apply; discard it or leave it");
     note = await h.apply(db, t, h.output.parse(t.output), user.id);
   }
   await db.query("UPDATE agent_tasks SET status = $2, decided_by = $3, status_note = $4, finished_at = now() WHERE id = $1",

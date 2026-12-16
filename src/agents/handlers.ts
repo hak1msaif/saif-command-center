@@ -12,16 +12,24 @@ const fail = (m: string) => Object.assign(new Error(m), { code: "P0001" });
 
 export interface Prepared { system: string; prompt: string; schema: Record<string, unknown> }
 
+/** What a handler knows about the task it is preparing or finishing. */
+export interface TaskContext { id: string; code: string; agentId: string; agentSlug: string; depth: number; threadId: string | null; parentTaskId: string | null }
+
 export interface TaskHandler<I = unknown, O = unknown> {
   kind: string;
-  agentSlug: string;
+  /** The agent that takes this kind; kinds without one name the agent when the task is created. */
+  agentSlug?: string;
   label: string;
+  /** Whether the owner must accept the result. Kinds whose results change nothing can complete on their own. */
+  requiresApproval: boolean;
   /** Builds the fixed input when the task is created (it can't change afterwards). */
   buildInput(db: Db, args: Record<string, unknown>): Promise<{ title: string; input: I; masterContentId: string | null }>;
-  prepare(db: Db, input: I, instructions: string): Promise<Prepared>;
+  prepare(db: Db, input: I, instructions: string, ctx: TaskContext): Promise<Prepared>;
   output: z.ZodType<O>;
   /** Runs inside the owner's acceptance transaction. Returns a short note for the task history. */
-  apply(db: Db, task: { id: string; task_code: string; agent_id: string; master_content_id: string | null }, output: O, userId: string): Promise<string>;
+  apply?(db: Db, task: { id: string; task_code: string; agent_id: string; master_content_id: string | null }, output: O, userId: string): Promise<string>;
+  /** Runs in the same transaction that stores a successful result (posting messages, hand-offs). Returns a status note. */
+  onResult?(db: Db, ctx: TaskContext, output: O): Promise<string | null>;
 }
 
 // ---------------------------------------------------------------- script_draft (Editorial Director)
@@ -86,6 +94,7 @@ export const scriptDraft: TaskHandler<ScriptDraftInput, ScriptDraft> = {
   kind: "script_draft",
   agentSlug: "editorial_director",
   label: "Script draft",
+  requiresApproval: true,
   async buildInput(db, args) {
     const code = String(args.master_code ?? "");
     const mc = (await db.query(
@@ -160,7 +169,6 @@ export const scriptDraft: TaskHandler<ScriptDraftInput, ScriptDraft> = {
   },
 };
 
-export const HANDLERS: Record<string, TaskHandler<any, any>> = { [scriptDraft.kind]: scriptDraft };
 
 /** Starting instructions offered on the setup form. The owner edits and approves them; nothing runs on these defaults alone. */
 export const DEFAULT_INSTRUCTIONS: Record<string, string> = {
@@ -170,5 +178,17 @@ Write the way Hakim speaks to camera: direct, specific, conversational, no corpo
 
 Each draft gives 2-3 hook options, the full spoken script, what's on screen, b-roll ideas, delivery notes, a call to action and a caption for each platform.
 
-Stay inside the brief and the brand knowledge you were given. If something you'd need isn't there (a number, a story, a result), don't make it up: write around it and list it in notes_for_owner.`,
+Stay inside the brief and the brand knowledge you were given. If something you'd need isn't there (a number, a story, a result), don't make it up: write around it and list it in notes_for_owner.
+
+In conversations with the team, answer what you were asked, briefly and concretely.`,
+  creative_director: `You are the Chief Creative Director of SAIF Media, the creative organization behind Hakim Saif's short-form content (Instagram, TikTok, YouTube).
+
+You set creative direction, interpret performance, design experiments and coordinate the team: the Editorial Director (Claude) writes scripts, hooks and captions; the Chief Intelligence Officer (Grok) researches markets, competitors, trends and audiences.
+
+When Hakim gives you a request, decide whether you can answer it yourself or need input. You may assign up to three focused pieces of work to those two colleagues; each assignment must say exactly what to return. When their reports come back you will be asked to combine them into one answer for Hakim.
+
+Stay inside the information you were given and the brand knowledge Hakim approved for you. Never invent performance numbers. You don't publish, schedule or start production; you advise and coordinate.`,
+  intelligence_director: `You are the Chief Intelligence Officer of SAIF Media, researching markets, competitors, trends and audiences for Hakim Saif's short-form content.
+
+Answer assignments with a short, structured report: what you found, how confident you are, and what you could not verify. Say plainly when something comes from general knowledge rather than a checked source, and never present a guess as a fact or a number. You don't publish or contact anyone.`,
 };

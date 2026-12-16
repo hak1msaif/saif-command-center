@@ -1,7 +1,7 @@
 import type pg from "pg";
-import { HANDLERS } from "./handlers.ts";
-import { MODEL_PRICES, ProviderError, type AgentProvider, type Effort } from "./provider.ts";
-import { canonicalSha } from "./queue.ts";
+import { HANDLERS } from "./registry.ts";
+import { priceOf, ProviderError, type AgentProvider, type Effort } from "./provider.ts";
+import { canonicalSha } from "./hash.ts";
 
 /**
  * Runs agent tasks (worker job "agents"). Each pass:
@@ -67,15 +67,15 @@ export async function runAgentTasks(db: Db, opts: RunOptions): Promise<RunSummar
 
 interface Claimed {
   id: string; code: string; kind: string; input: unknown; timeout: number; attempts: number; maxAttempts: number;
-  agentId: string; provider: string; versionId: string; instructions: string; model: string; effort: Effort; maxTokens: number; skip?: string;
+  agentId: string; agentSlug: string; depth: number; threadId: string | null; parentTaskId: string | null; provider: string; versionId: string; instructions: string; model: string; effort: Effort; maxTokens: number; skip?: string;
 }
 
 async function claim(db: Db, opts: RunOptions, now: Date, cap: number): Promise<Claimed | "none"> {
   await db.query("BEGIN");
   try {
     const t = (await db.query(
-      `SELECT t.id, t.task_code, t.kind, t.input, t.timeout_seconds, t.attempts, t.max_attempts,
-              a.id AS agent_id, a.provider::text AS provider, a.is_enabled, a.active_version_id,
+      `SELECT t.id, t.task_code, t.kind, t.input, t.timeout_seconds, t.attempts, t.max_attempts, t.depth, t.thread_id, t.parent_task_id,
+              a.id AS agent_id, a.slug, a.provider::text AS provider, a.is_enabled, a.active_version_id,
               v.instructions, v.model, v.model_params, v.max_tokens_per_run, v.daily_budget_usd
        FROM agent_tasks t JOIN ai_agents a ON a.id = t.agent_id LEFT JOIN ai_agent_versions v ON v.id = a.active_version_id
        WHERE t.status = 'ready' AND t.next_attempt_at <= $1
@@ -96,7 +96,7 @@ async function claim(db: Db, opts: RunOptions, now: Date, cap: number): Promise<
       return { ...base, skip: "failed: unknown kind" };
     }
     // Budgets: room for the worst case of one more call (every output token used).
-    const worst = (t.max_tokens_per_run * (MODEL_PRICES[t.model]?.output ?? 20)) / 1_000_000;
+    const worst = (t.max_tokens_per_run * priceOf(t.model).output) / 1_000_000;
     const day = Number((await db.query("SELECT coalesce(sum(cost_usd), 0) AS s FROM agent_runs WHERE agent_id = $1 AND created_at >= $2", [t.agent_id, startOfUtcDay(now)])).rows[0].s);
     const month = Number((await db.query(
       "SELECT coalesce(sum(r.cost_usd), 0) AS s FROM agent_runs r JOIN ai_agents a ON a.id = r.agent_id WHERE a.provider::text = $1 AND r.created_at >= $2",
@@ -115,7 +115,7 @@ async function claim(db: Db, opts: RunOptions, now: Date, cap: number): Promise<
     await db.query("COMMIT");
     return {
       ...base, kind: t.kind, input: t.input, timeout: t.timeout_seconds, attempts: t.attempts + 1, maxAttempts: t.max_attempts,
-      agentId: t.agent_id, provider: t.provider, versionId: t.active_version_id, instructions: t.instructions, model: t.model,
+      agentId: t.agent_id, agentSlug: t.slug, depth: t.depth, threadId: t.thread_id, parentTaskId: t.parent_task_id, provider: t.provider, versionId: t.active_version_id, instructions: t.instructions, model: t.model,
       effort: (t.model_params?.effort ?? "medium") as Effort, maxTokens: t.max_tokens_per_run,
     };
   } catch (e) {
@@ -129,20 +129,32 @@ async function execute(db: Db, c: Claimed, provider: AgentProvider, now: Date): 
   const started = new Date();
   let usage = { inputTokens: 0, outputTokens: 0, costUsd: 0, model: c.model };
   try {
-    const p = await h.prepare(db, c.input, c.instructions);
+    const ctx = { id: c.id, code: c.code, agentId: c.agentId, agentSlug: c.agentSlug, depth: c.depth, threadId: c.threadId, parentTaskId: c.parentTaskId };
+    const p = await h.prepare(db, c.input, c.instructions, ctx);
     const res = await provider.complete({ model: c.model, system: p.system, prompt: p.prompt, schema: p.schema, maxTokens: c.maxTokens, effort: c.effort, timeoutMs: c.timeout * 1000 });
     usage = { inputTokens: res.inputTokens, outputTokens: res.outputTokens, costUsd: res.costUsd, model: res.model };
     const parsed = h.output.safeParse(res.output);
     if (!parsed.success) throw new ProviderError(`The answer didn't match the expected shape: ${parsed.error.issues[0]?.message ?? "invalid"}`, "retry", usage);
-    await record(db, c, "succeeded", usage, null, started);
-    const r = await db.query(
-      `UPDATE agent_tasks SET output = $2, output_sha256 = $3, output_version = output_version + 1,
-         status = CASE WHEN requires_approval THEN 'awaiting_approval'::agent_task_state ELSE 'completed'::agent_task_state END,
-         input_tokens = input_tokens + $4, output_tokens = output_tokens + $5, cost_usd = cost_usd + $6,
-         lease_until = NULL, finished_at = now(), last_error = NULL, status_note = 'Result ready for review'
-       WHERE id = $1 AND status = 'running'`,
-      [c.id, JSON.stringify(parsed.data), canonicalSha(parsed.data), usage.inputTokens, usage.outputTokens, usage.costUsd]);
-    return r.rowCount ? "awaiting approval" : "finished after it was cancelled (result not kept)";
+    // The result, its usage record and anything it sets off (messages, hand-offs) are stored together or not at all.
+    await db.query("BEGIN");
+    try {
+      await record(db, c, "succeeded", usage, null, started);
+      const r = await db.query(
+        `UPDATE agent_tasks SET output = $2, output_sha256 = $3, output_version = output_version + 1,
+           status = CASE WHEN requires_approval THEN 'awaiting_approval'::agent_task_state ELSE 'completed'::agent_task_state END,
+           input_tokens = input_tokens + $4, output_tokens = output_tokens + $5, cost_usd = cost_usd + $6,
+           lease_until = NULL, finished_at = now(), last_error = NULL, status_note = CASE WHEN requires_approval THEN 'Result ready for review' ELSE 'Done' END
+         WHERE id = $1 AND status = 'running' RETURNING requires_approval`,
+        [c.id, JSON.stringify(parsed.data), canonicalSha(parsed.data), usage.inputTokens, usage.outputTokens, usage.costUsd]);
+      if (!r.rowCount) { await db.query("COMMIT"); return "finished after it was cancelled (result not kept)"; }
+      const note = h.onResult ? await h.onResult(db, ctx, parsed.data) : null;
+      if (note) await db.query("UPDATE agent_tasks SET status_note = $2 WHERE id = $1", [c.id, note]);
+      await db.query("COMMIT");
+      return r.rows[0].requires_approval ? "awaiting approval" : `completed${note ? `: ${note}` : ""}`;
+    } catch (e) {
+      await db.query("ROLLBACK").catch(() => {});
+      throw e;
+    }
   } catch (e) {
     const err = e instanceof ProviderError ? e : new ProviderError(`Unexpected error: ${String((e as Error)?.message ?? e).slice(0, 300)}`, "fatal");
     if (err.usage) usage = err.usage;
