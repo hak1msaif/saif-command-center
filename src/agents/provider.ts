@@ -5,6 +5,12 @@
  */
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
+/**
+ * How long one model call may take. Reasoning models (Grok especially) can think for several minutes on a broad question,
+ * so 2 minutes was too short. The lease covers this plus 60 s. A retry after a time-out doubles it, up to the 600 s the DB allows.
+ */
+export const AGENT_TIMEOUT_SECONDS = 300;
+
 export interface ModelRequest {
   model: string;
   system: string;
