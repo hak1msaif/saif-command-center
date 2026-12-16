@@ -169,6 +169,21 @@ export class YouTubeClient {
     };
   }
 
+  /** A public channel by handle ("@name" or "name") or channel id ("UC…"). Null when it doesn't exist. */
+  async publicChannel(handleOrId: string): Promise<(YtChannel & { videoCount?: number }) | null> {
+    const key = handleOrId.replace(/^@/, "");
+    const r = await this.data<{ items?: Array<{ id: string; snippet: { title: string; customUrl?: string }; contentDetails: { relatedPlaylists: { uploads: string } }; statistics: { subscriberCount?: string; hiddenSubscriberCount: boolean; videoCount?: string } }> }>(
+      "channels", { part: "snippet,contentDetails,statistics", ...(/^UC[\w-]{22}$/.test(key) ? { id: key } : { forHandle: `@${key}` }) },
+    );
+    const c = r.items?.[0];
+    if (!c) return null;
+    return {
+      id: c.id, title: c.snippet.title, customUrl: c.snippet.customUrl, uploadsPlaylistId: c.contentDetails.relatedPlaylists.uploads,
+      subscriberCount: c.statistics.hiddenSubscriberCount ? undefined : num(c.statistics.subscriberCount), hiddenSubscriberCount: c.statistics.hiddenSubscriberCount,
+      videoCount: num(c.statistics.videoCount),
+    };
+  }
+
   /** Newest-first video ids from the uploads playlist. */
   async uploadIds(playlistId: string, limit: number): Promise<string[]> {
     const ids: string[] = [];
