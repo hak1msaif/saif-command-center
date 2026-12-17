@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { HANDLERS } from "./registry.ts";
-import { priceOf, ProviderError, type AgentProvider, type Effort } from "./provider.ts";
+import { priceOf, ProviderError, SEARCH_RESERVE_USD, type AgentProvider, type Effort } from "./provider.ts";
 import { canonicalSha } from "./hash.ts";
 
 /**
@@ -114,7 +114,8 @@ async function claim(db: Db, opts: RunOptions, now: Date, cap: number): Promise<
       return { ...base, skip: "failed: unknown kind" };
     }
     // Budgets: room for the worst case of one more call (every output token used).
-    const worst = (t.max_tokens_per_run * priceOf(t.model).output) / 1_000_000;
+    const search = !!HANDLERS[t.kind]!.liveSearch && t.provider === "xai";
+    const worst = (t.max_tokens_per_run * priceOf(t.model).output) / 1_000_000 + (search ? SEARCH_RESERVE_USD : 0);
     const day = Number((await db.query("SELECT coalesce(sum(cost_usd), 0) AS s FROM agent_runs WHERE agent_id = $1 AND created_at >= $2", [t.agent_id, startOfUtcDay(now)])).rows[0].s);
     const month = Number((await db.query(
       "SELECT coalesce(sum(r.cost_usd), 0) AS s FROM agent_runs r JOIN ai_agents a ON a.id = r.agent_id WHERE a.provider::text = $1 AND r.created_at >= $2",
@@ -147,9 +148,10 @@ async function execute(db: Db, c: Claimed, provider: AgentProvider, now: Date): 
   const started = new Date();
   let usage = { inputTokens: 0, outputTokens: 0, costUsd: 0, model: c.model };
   try {
-    const ctx = { id: c.id, code: c.code, agentId: c.agentId, agentSlug: c.agentSlug, depth: c.depth, threadId: c.threadId, parentTaskId: c.parentTaskId };
+    const liveSearch = !!h.liveSearch && provider.name === "xai";
+    const ctx = { id: c.id, code: c.code, agentId: c.agentId, agentSlug: c.agentSlug, depth: c.depth, threadId: c.threadId, parentTaskId: c.parentTaskId, liveSearch };
     const p = await h.prepare(db, c.input, c.instructions, ctx);
-    const res = await provider.complete({ model: c.model, system: p.system, prompt: p.prompt, schema: p.schema, maxTokens: c.maxTokens, effort: c.effort, timeoutMs: c.timeout * 1000 });
+    const res = await provider.complete({ model: c.model, system: p.system, prompt: p.prompt, schema: p.schema, maxTokens: c.maxTokens, effort: c.effort, timeoutMs: c.timeout * 1000, liveSearch });
     usage = { inputTokens: res.inputTokens, outputTokens: res.outputTokens, costUsd: res.costUsd, model: res.model };
     const parsed = h.output.safeParse(res.output);
     if (!parsed.success) throw new ProviderError(`The answer didn't match the expected shape: ${parsed.error.issues[0]?.message ?? "invalid"}`, "retry", usage);

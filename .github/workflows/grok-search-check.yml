@@ -1,0 +1,26 @@
+# One real Grok call with web and X search plus a JSON schema (about a cent or two). Nothing touches production.
+# Runs on demand, or when .github/grok-search-check/run.json changes.
+name: Grok search check
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/grok-search-check/run.json"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Call Grok with search
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+        run: |
+          set -o pipefail
+          { echo '## Grok search check'; echo '```json'; npx tsx scripts/grok-search-check.ts; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

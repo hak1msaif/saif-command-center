@@ -30,6 +30,8 @@ export class OpenAICompatibleProvider implements AgentProvider {
           text: { format: { type: "json_schema", name: "result", schema: req.schema, ...(this.name === "openai" ? { strict: true } : {}) } },
           // Grok picks its own reasoning depth; OpenAI takes the effort set on the agent's version.
           ...(this.name === "openai" && req.effort ? { reasoning: { effort: req.effort } } : {}),
+          // xAI's built-in web and X search, run on xAI's side within this one call.
+          ...(this.name === "xai" && req.liveSearch ? { tools: [{ type: "web_search" }, { type: "x_search" }] as unknown as OpenAI.Responses.Tool[] } : {}),
         },
         { timeout: req.timeoutMs },
       );
@@ -39,7 +41,10 @@ export class OpenAICompatibleProvider implements AgentProvider {
     const inputTokens = res.usage?.input_tokens ?? 0;
     const outputTokens = res.usage?.output_tokens ?? 0;
     const model = res.model || req.model;
-    const usage = { inputTokens, outputTokens, costUsd: costOf(model, inputTokens, outputTokens, req.model), model };
+    // xAI reports the exact cost of the call, search fees included (1 USD = 10^10 ticks); otherwise price the tokens.
+    const ticks = Number((res.usage as unknown as { cost_in_usd_ticks?: number } | undefined)?.cost_in_usd_ticks);
+    const costUsd = this.name === "xai" && Number.isFinite(ticks) && ticks > 0 ? ticks / 1e10 : costOf(model, inputTokens, outputTokens, req.model);
+    const usage = { inputTokens, outputTokens, costUsd, model };
     const label = this.name === "xai" ? "Grok" : "ChatGPT";
     if (res.status === "incomplete") {
       const why = res.incomplete_details?.reason;

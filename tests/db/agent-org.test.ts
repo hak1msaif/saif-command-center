@@ -81,6 +81,17 @@ describe("AI organization conversations", () => {
     expect(await one("SELECT count(*)::int AS n FROM agent_runs")).toEqual({ n: 4 });
     expect(await one("SELECT count(*)::int AS n FROM scripts")).toEqual({ n: 0 });
     await expectDbError(db.query("UPDATE agent_messages SET payload = '{}' WHERE thread_id = $1", [threadId]), /append-only/);
+
+    // Every agent sees the same data packet, captured once when Hakim sent the message.
+    const inputs = (await db.query("SELECT input->>'data' AS data FROM agent_tasks WHERE thread_id = $1", [threadId])).rows.map((r) => r.data);
+    expect(new Set(inputs).size).toBe(1);
+    expect(JSON.parse(inputs[0]!)).toMatchObject({ hakim_last_30_days: expect.any(Object), hakim_breakouts_last_72h: expect.any(Object), competitors_last_30_days: expect.any(Object) });
+    for (const c of [ccd.calls[0]!, grok.calls[0]!, claude.calls[0]!]) expect(c.prompt).toContain("Data packet from the Command Center");
+    // Only Grok searches the web and X, and only Grok is told how to cite what it finds.
+    expect(grok.calls[0]!.liveSearch).toBe(true);
+    expect(grok.calls[0]!.system).toContain("You can search the web and X");
+    expect(ccd.calls[0]!.liveSearch).toBe(false);
+    expect(claude.calls[0]!.system).not.toContain("search the web");
   });
 
   it("a message to everyone gets one answer from each agent and no hand-offs", async () => {
