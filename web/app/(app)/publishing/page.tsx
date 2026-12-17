@@ -51,7 +51,7 @@ function PostCard({ p, owner, admin }: { p: PostRow; owner: boolean; admin: bool
         <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <PlatformIcon platform={p.platform} />
-            <span className="font-medium">{PLATFORM_LABEL[p.platform]} @{p.handle}</span>
+            <span className="font-medium">{PLATFORM_LABEL[p.platform]} @{p.handle.replace(/^@/, "")}</span>
             <Badge tone={st.tone} dot>{st.label}</Badge>
             <Link href={`/production/${p.code}`} className="text-xs text-muted hover:text-ink">{p.code}{p.title ? ` · ${p.title}` : ""}</Link>
           </div>

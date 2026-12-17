@@ -1,0 +1,31 @@
+# Archives content items in production for the owner (same as "Move to another state" on the item page). Manual only.
+# Items: "SAIF-000123|reason" separated by ";".
+name: Production archive content
+on:
+  workflow_dispatch:
+    inputs:
+      items:
+        description: 'Items, e.g. "SAIF-000001|test post for TikTok review"'
+        required: true
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+      ITEMS: ${{ inputs.items }}
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Archive
+        run: |
+          set -o pipefail
+          printf '%s\n' "$ITEMS" | ssh prod "cd /opt/saif && docker compose exec -T worker npx tsx scripts/content-archive.ts" | tee out.txt
+          { echo '## Content archived'; echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
