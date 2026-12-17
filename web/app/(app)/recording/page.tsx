@@ -7,6 +7,7 @@ import { fmtDate, fmtDuration } from "../../../lib/format";
 import { Badge, Card, EmptyState, Notice, PageHeader, buttonCls, cx } from "../../../components/ui";
 import { PriorityBadge, StateBadge, inputCls, isOverdue } from "../../../components/production";
 import { decideScript, endRecording, startRecording } from "../production/actions";
+import { storageConfigured } from "../../../lib/storage";
 
 export const metadata = { title: "Recording Studio" };
 type SP = Promise<Record<string, string | undefined>>;
@@ -18,6 +19,7 @@ export default async function RecordingPage({ searchParams }: { searchParams: SP
   const [queue, user] = await Promise.all([recordingQueue(), currentUser()]);
   const canEdit = !!user && (user.role === "owner" || user.role === "admin");
   const isOwner = user?.role === "owner";
+  const uploads = storageConfigured() && canEdit;
   const t = today();
   const now = queue.filter((q) => !q.recordOn || q.recordOn <= t || q.state === "recording_underway");
   const later = queue.filter((q) => !now.includes(q));
@@ -36,11 +38,11 @@ export default async function RecordingPage({ searchParams }: { searchParams: SP
         </EmptyState></Card>
       ) : (
         <>
-          <div className="grid gap-4 lg:grid-cols-2">{now.map((q) => <QueueCard key={q.id} q={q} canEdit={canEdit} isOwner={isOwner} />)}</div>
+          <div className="grid gap-4 lg:grid-cols-2">{now.map((q) => <QueueCard key={q.id} q={q} canEdit={canEdit} isOwner={isOwner} uploads={uploads} />)}</div>
           {later.length > 0 && (
             <section>
               <h2 className="mb-2 mt-6 flex items-center gap-1.5 text-sm font-semibold text-muted"><CalendarClock className="size-4" /> Scheduled for later days</h2>
-              <div className="grid gap-4 lg:grid-cols-2">{later.map((q) => <QueueCard key={q.id} q={q} canEdit={canEdit} isOwner={isOwner} />)}</div>
+              <div className="grid gap-4 lg:grid-cols-2">{later.map((q) => <QueueCard key={q.id} q={q} canEdit={canEdit} isOwner={isOwner} uploads={uploads} />)}</div>
             </section>
           )}
         </>
@@ -49,7 +51,7 @@ export default async function RecordingPage({ searchParams }: { searchParams: SP
   );
 }
 
-function QueueCard({ q, canEdit, isOwner }: { q: QueueItem; canEdit: boolean; isOwner: boolean }) {
+function QueueCard({ q, canEdit, isOwner, uploads }: { q: QueueItem; canEdit: boolean; isOwner: boolean; uploads: boolean }) {
   const rows: Array<[string, string | null]> = [
     ["Purpose", q.objective], ["Audience", q.targetAudience], ["Location", q.recordingLocation], ["Camera and framing", q.cameraDirection],
     ["Delivery", q.deliveryDirection], ["Evidence", q.evidence], ["CTA", q.cta],
@@ -85,7 +87,9 @@ function QueueCard({ q, canEdit, isOwner }: { q: QueueItem; canEdit: boolean; is
         {canEdit && q.openSession && (
           <form action={endRecording}><input type="hidden" name="code" value={q.code} /><button className={buttonCls("primary")}>Mark recording complete</button></form>
         )}
-        <button className={buttonCls("secondary")} disabled title="Footage storage isn't connected yet"><Upload className="size-3.5" /> Upload footage</button>
+        {uploads
+          ? <Link href={`/production/${q.code}#recording`} className={buttonCls("secondary")}><Upload className="size-3.5" /> Upload footage</Link>
+          : <button className={buttonCls("secondary")} disabled title="Footage storage isn't connected yet"><Upload className="size-3.5" /> Upload footage</button>}
       </div>
       {isOwner && q.scriptId && (
         <details className="mt-3 text-xs">

@@ -2,6 +2,7 @@ name: Production backup
 
 # Daily pg_dump of the production database (kept 14 days on the server), plus a restore test:
 # every backup is restored into a throwaway Postgres container and its row counts compared with live.
+# Then an off-site copy goes to the private footage bucket (backups/, deleted after 30 days by the worker's clean-up).
 on:
   schedule:
     - cron: "17 7 * * *" # 02:17 New York (standard time)
@@ -64,7 +65,11 @@ jobs:
           echo "RESTORE OK"
           EOF
           grep -q "RESTORE OK" restore.txt
+      - name: Off-site copy
+        run: |
+          FILE=${{ steps.dump.outputs.file }}
+          ssh prod "cd /opt/saif && docker compose exec -T worker npx tsx scripts/storage-put.ts backups/$FILE < backups/$FILE" | tee offsite.txt
       - name: Summary
         if: always()
         run: |
-          { echo "## Backup ${{ steps.dump.outputs.file }}"; echo '```'; cat restore.txt 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Backup ${{ steps.dump.outputs.file }}"; echo '```'; cat restore.txt 2>/dev/null; cat offsite.txt 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

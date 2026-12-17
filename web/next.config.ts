@@ -3,6 +3,11 @@ import type { NextConfig } from "next";
 
 const root = path.resolve(import.meta.dirname, "..");
 
+// Footage goes from the browser straight to the private bucket (presigned part uploads), so the page may connect to it.
+// Headers are fixed at build time; SPACES_ENDPOINT at build adds a local S3 stand-in for testing.
+const bucketOrigin = `https://${process.env.SPACES_BUCKET || "saif-media"}.${process.env.SPACES_REGION || "nyc3"}.digitaloceanspaces.com`;
+const connectSrc = ["'self'", bucketOrigin, ...(process.env.SPACES_ENDPOINT ? [new URL(process.env.SPACES_ENDPOINT).origin] : [])].join(" ");
+
 const securityHeaders = [
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -16,7 +21,7 @@ const securityHeaders = [
       "style-src 'self' 'unsafe-inline'",
       // platform thumbnails (Instagram/TikTok/YouTube CDNs)
       "img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net https://*.tiktokcdn.com https://*.tiktokcdn-us.com https://i.ytimg.com",
-      "connect-src 'self'",
+      `connect-src ${connectSrc}`,
       // click-to-load previews of the owner's own posts on the platforms' official embed players
       "frame-src https://www.instagram.com https://www.tiktok.com https://www.youtube-nocookie.com",
       "font-src 'self' data:",

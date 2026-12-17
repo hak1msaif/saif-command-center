@@ -9,6 +9,8 @@
  *   youtube    every 6 h (once signed in); daily Analytics for newest 10 over 28 days
  *   competitors daily: public numbers of the accounts Hakim chose (Instagram Business Discovery, YouTube Data API)
  *   studio     outbox every 2 min, polling fallback every 15 min; only when STUDIO_BASE_URL + STUDIO_OUTBOUND_SECRET are set
+ *   storage    every 5 min: read finished footage uploads back from the bucket and check their SHA-256; daily: cancel uploads
+ *              left unfinished for 7 days and delete database backup copies older than 30 days (only when SPACES_KEY is set)
  *   agents     own loop every 5 s while tasks are queued, one lane per provider so Claude, ChatGPT and Grok answer in parallel
  *              (src/agents/runner.ts); results wait for the owner, nothing is published
  */
@@ -27,6 +29,8 @@ import { detectDataQuality } from "../src/quality/detect.ts";
 import { cacheThumbnails } from "../src/media/thumbnails.ts";
 import { studioFromEnv } from "../src/studio/client.ts";
 import { drainOutbox, reconcileJobs } from "../src/studio/outbox.ts";
+import { StorageClient, storageFromEnv } from "../src/storage/s3.ts";
+import { storageHousekeeping, verifyUploads } from "../src/storage/uploads.ts";
 import { agentHousekeeping, hasAgentWork, readyProviders, runAgentTasks } from "../src/agents/runner.ts";
 import { AnthropicProvider } from "../src/agents/providers/anthropic.ts";
 import { OpenAICompatibleProvider } from "../src/agents/providers/openai.ts";
@@ -145,6 +149,8 @@ const JOBS: Job[] = [
   // SAIF Studio: resend calls that didn't go through (bounded batch, 15 s timeout each), and poll open jobs in case a webhook
   // was missed. Skipped until Studio is configured.
   { name: "studio:outbox", everyMin: 2, lockId: 7601, run: (db) => { const c = studioFromEnv(); return c ? drainOutbox(db, c, { limit: 20 }) : null; } },
+  { name: "storage:verify", everyMin: 5, lockId: 7901, run: () => { const c = storageFromEnv(); return c ? verifyUploads(pool, new StorageClient(c)) : null; } },
+  { name: "storage:housekeeping", everyMin: 24 * 60, lockId: 7902, run: (_db, now) => { const c = storageFromEnv(); return c ? storageHousekeeping(pool, new StorageClient(c), now) : null; } },
   { name: "studio:reconcile", everyMin: 15, lockId: 7602, run: (db) => { const c = studioFromEnv(); return c ? reconcileJobs(db, c, { limit: 10 }) : null; } },
 ];
 

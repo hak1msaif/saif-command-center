@@ -43,11 +43,20 @@ jobs:
           ssh prod "set -euo pipefail; cd /opt/saif/staging && umask 077 \
             && if [ ! -f .env ]; then printf 'POSTGRES_PASSWORD=%s\nTOKEN_ENCRYPTION_KEY=%s\nTOKEN_ENCRYPTION_KEY_ID=staging1\nDISPLAY_TIMEZONE=America/New_York\n' \
                  \"\$(openssl rand -hex 24)\" \"\$(openssl rand -base64 32)\" > .env; fi \
+            && grep -v '^SPACES_' .env > .env.tmp && mv .env.tmp .env \
+            && cat >> .env \
             && cp src/deploy/compose.staging.yml compose.yml \
             && (docker network inspect saif-edge >/dev/null 2>&1 || docker network create saif-edge) \
-            && docker build -t saif-app:staging src"
+            && docker build -t saif-app:staging src" <<SPACES
+          SPACES_KEY=$SPACES_KEY
+          SPACES_SECRET=$SPACES_SECRET
+          SPACES_PREFIX=staging/
+          SPACES
         env:
           REF: ${{ inputs.ref }}
+          # Staging uploads go to the same private bucket, under staging/, so production files are never touched.
+          SPACES_KEY: ${{ secrets.SPACES_KEY }}
+          SPACES_SECRET: ${{ secrets.SPACES_SECRET }}
       - name: Refresh data from production
         # Runs when asked, and always on the very first staging deploy (no owner account would exist otherwise).
         run: |

@@ -168,20 +168,20 @@ export class StorageClient {
     return res;
   }
 
-  async createMultipart(key: string, contentType: string): Promise<string> {
-    const res = await this.send({ method: "POST", key, query: { uploads: "" }, headers: { "content-type": contentType } });
+  async createMultipart(key: string, contentType: string, raw = false): Promise<string> {
+    const res = await this.send({ method: "POST", key, raw, query: { uploads: "" }, headers: { "content-type": contentType } });
     const id = xmlTag(await res.text(), "UploadId");
     if (!id) throw new StorageError("Storage didn't return an upload id", res.status, null);
     return xmlUnescape(id);
   }
 
-  /** Parts already stored for an unfinished upload, in order. Empty when the upload no longer exists. */
-  async listParts(key: string, uploadId: string): Promise<Array<{ partNumber: number; etag: string; size: number }>> {
+  /** Parts already stored for an unfinished upload, in order; null when the upload no longer exists (finished or aborted). */
+  async listParts(key: string, uploadId: string, raw = false): Promise<Array<{ partNumber: number; etag: string; size: number }> | null> {
     const parts: Array<{ partNumber: number; etag: string; size: number }> = [];
     let marker = "0";
     for (let page = 0; page < 20; page++) {
-      const res = await this.send({ method: "GET", key, query: { uploadId, "max-parts": "1000", "part-number-marker": marker } });
-      if (res.status === 404) return [];
+      const res = await this.send({ method: "GET", key, raw, query: { uploadId, "max-parts": "1000", "part-number-marker": marker } });
+      if (res.status === 404) return null;
       const xml = await res.text();
       for (const p of xmlAll(xml, "Part")) {
         parts.push({ partNumber: Number(xmlTag(p, "PartNumber")), etag: xmlUnescape(xmlTag(p, "ETag") ?? ""), size: Number(xmlTag(p, "Size")) });
@@ -192,23 +192,30 @@ export class StorageClient {
     return parts.sort((a, b) => a.partNumber - b.partNumber);
   }
 
-  async completeMultipart(key: string, uploadId: string, parts: Array<{ partNumber: number; etag: string }>): Promise<string> {
+  async completeMultipart(key: string, uploadId: string, parts: Array<{ partNumber: number; etag: string }>, raw = false): Promise<string> {
     const body = `<CompleteMultipartUpload>${parts.map((p) => `<Part><PartNumber>${p.partNumber}</PartNumber><ETag>${xmlEscape(p.etag)}</ETag></Part>`).join("")}</CompleteMultipartUpload>`;
-    const res = await this.send({ method: "POST", key, query: { uploadId }, body, headers: { "content-type": "application/xml" } });
+    const res = await this.send({ method: "POST", key, raw, query: { uploadId }, body, headers: { "content-type": "application/xml" } });
     const xml = await res.text();
     // S3 can answer 200 with an error body when the join fails part-way.
     if (res.status === 404 || /<Error>/.test(xml)) throw new StorageError(`Storage couldn't join the parts: ${xmlTag(xml, "Message") ?? xmlTag(xml, "Code") ?? res.status}`, res.status, xmlTag(xml, "Code"));
     return xmlUnescape(xmlTag(xml, "ETag") ?? "");
   }
 
-  async abortMultipart(key: string, uploadId: string): Promise<void> {
-    await this.send({ method: "DELETE", key, query: { uploadId } });
+  async abortMultipart(key: string, uploadId: string, raw = false): Promise<void> {
+    await this.send({ method: "DELETE", key, raw, query: { uploadId } });
   }
 
   async head(key: string, raw = false): Promise<{ size: number; contentType: string | null; etag: string | null } | null> {
     const res = await this.send({ method: "HEAD", key, raw });
     if (res.status === 404) return null;
     return { size: Number(res.headers.get("content-length") ?? 0), contentType: res.headers.get("content-type"), etag: res.headers.get("etag") };
+  }
+
+  /** One part of a multipart upload sent from the server (body hashed and signed). Returns the part's ETag. */
+  async uploadPart(key: string, uploadId: string, partNumber: number, body: Buffer): Promise<string> {
+    const res = await this.send({ method: "PUT", key, query: { partNumber: String(partNumber), uploadId }, body });
+    if (res.status === 404) throw new StorageError("Upload no longer exists", 404, "NoSuchUpload");
+    return res.headers.get("etag") ?? "";
   }
 
   /** Server-side single PUT (backups, small files). Body is hashed and signed. */

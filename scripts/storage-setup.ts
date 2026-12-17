@@ -56,7 +56,7 @@ if (ok) {
   });
   let parts: Array<{ partNumber: number; etag: string; size: number }> = [];
   await step("list the stored parts", async () => {
-    parts = await s3.listParts(big, uploadId);
+    parts = (await s3.listParts(big, uploadId)) ?? [];
     if (parts.length !== 2 || parts[0]!.size !== partA.length) throw new Error(`listed ${JSON.stringify(parts)}`);
     return `${parts.length} parts`;
   });
