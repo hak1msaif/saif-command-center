@@ -192,6 +192,23 @@ describe("publish jobs", () => {
     expect((await one("SELECT status::text AS s, last_error FROM publish_jobs WHERE id = $1", [job.id]))).toEqual({ s: "failed", last_error: "busy" });
   });
 
+  it("goes out again after a failed post is edited and re-approved, keeping the earlier attempt in the log", async () => {
+    const c = await item();
+    const job = await createPublishJob(pool, admin, c.code, igFields({ caption: "First" }), NOW);
+    await approvePublishJob(pool, owner, job.id, job.hash, NOW);
+    const p = fakePlatform([{ kind: "failed", error: "account must be private" }, { kind: "published", mediaId: "m-retry", permalink: null }]);
+    await runPublishing(pool, deps(p), NOW);
+    expect((await one("SELECT status::text AS s FROM publish_jobs WHERE id = $1", [job.id])).s).toBe("failed");
+    const e = await updatePublishJob(pool, admin, job.id, { caption: "Second", scheduledFor: NOW, options: { shareToFeed: true } }, NOW);
+    await approvePublishJob(pool, owner, job.id, e.hash, NOW);
+    const r = await runPublishing(pool, deps(p), new Date(NOW.getTime() + 60_000));
+    expect(r.started).toBe(1);
+    const row = await one("SELECT status::text AS s, hold_reason, attempts FROM publish_jobs WHERE id = $1", [job.id]);
+    expect(row).toMatchObject({ s: "published", hold_reason: null, attempts: 1 });
+    const log = (await db.query("SELECT attempt_no FROM publish_attempts WHERE publish_job_id = $1 ORDER BY attempt_no", [job.id])).rows.map((x) => x.attempt_no);
+    expect(log).toEqual([1, 2]);
+  });
+
   it("holds YouTube until the audit switch is on, and holds when the platform can't post yet", async () => {
     const c = await item();
     const job = await createPublishJob(pool, admin, c.code, { socialAccountId: yt, caption: "Desc", scheduledFor: NOW, options: { title: "My video", privacy: "public" } }, NOW);
