@@ -32,6 +32,8 @@ interface Props {
   ctx: { range: string; platform: string | null; compare: boolean; from?: string; to?: string };
   signOut: () => Promise<void>;
   dqOpen: number;
+  /** Unread alerts; null when this user can't open the Alerts page. */
+  alertsUnread: number | null;
 }
 
 const RANK: Record<string, number> = { viewer: 0, admin: 3, owner: 4 };
@@ -45,7 +47,7 @@ function agoText(iso: string | null): string {
   return `${Math.round(s / 86_400)} d ago`;
 }
 
-export function AppShell({ children, user, roleRank, initialCollapsed, lastSync, ctx, signOut, dqOpen, syncHealth }: Props) {
+export function AppShell({ children, user, roleRank, initialCollapsed, lastSync, ctx, signOut, dqOpen, syncHealth, alertsUnread }: Props) {
   const [collapsed, setCollapsed] = useState(initialCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
@@ -169,7 +171,7 @@ export function AppShell({ children, user, roleRank, initialCollapsed, lastSync,
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar onMenu={() => setMobileOpen(true)} lastSync={lastSync} ctx={ctx} health={syncHealth} />
+        <TopBar onMenu={() => setMobileOpen(true)} lastSync={lastSync} ctx={ctx} health={syncHealth} alertsUnread={alertsUnread} />
         <main id="main" className="min-w-0 flex-1 px-4 pb-24 pt-5 sm:px-6 lg:px-8 lg:pb-5">
           <div className="mx-auto w-full max-w-[1600px]">{children}</div>
         </main>
@@ -195,7 +197,7 @@ export function AppShell({ children, user, roleRank, initialCollapsed, lastSync,
   );
 }
 
-function TopBar({ onMenu, lastSync, ctx: saved, health }: { onMenu: () => void; lastSync: string | null; ctx: Props["ctx"]; health: Props["syncHealth"] }) {
+function TopBar({ onMenu, lastSync, ctx: saved, health, alertsUnread }: { onMenu: () => void; lastSync: string | null; ctx: Props["ctx"]; health: Props["syncHealth"]; alertsUnread: number | null }) {
   const router = useRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
@@ -257,6 +259,13 @@ function TopBar({ onMenu, lastSync, ctx: saved, health }: { onMenu: () => void; 
             <span className={`size-1.5 rounded-full ${health === "failed" ? "bg-bad" : health === "partial" || health === "stale" ? "bg-warn" : syncAge === null ? "bg-faint" : syncAge < 3 ? "bg-good" : "bg-warn"}`} aria-hidden />
             Synced {agoText(lastSync)}{health === "failed" ? " · a job failed" : health === "partial" ? " · partial" : health === "stale" ? " · stale" : ""}
           </Link>
+          {alertsUnread !== null && (
+            <Link href="/alerts" aria-label={alertsUnread ? `Alerts: ${alertsUnread} unread` : "Alerts and phone notifications"} title="Alerts and phone notifications"
+              className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-muted hover:border-line-2 hover:text-ink">
+              <Bell className="size-4" />
+              {alertsUnread > 0 && <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-semibold leading-4 text-white">{alertsUnread > 99 ? "99+" : alertsUnread}</span>}
+            </Link>
+          )}
         </div>
       </div>
       {range === "custom" && (
