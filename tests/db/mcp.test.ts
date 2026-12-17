@@ -123,8 +123,9 @@ describe("MCP tools", () => {
     await db.query("INSERT INTO content_transitions (master_content_id, to_state, actor_user_id) VALUES ($1, 'idea_submitted', $2)", [mc.id, owner.id]);
     const s = await one("INSERT INTO scripts (master_content_id, version, body, title) VALUES ($1, 1, 'Test script body that is long enough.', 'v1') RETURNING id", [mc.id]);
     await db.query("UPDATE master_contents SET current_script_id = $1 WHERE id = $2", [s.id, mc.id]);
-    // Brand knowledge: one entry for all agents (NOT chats), one ticked for AI chats, one private.
-    for (const [key, vis, slugs] of [["k/all", "all_agents", []], ["k/chats", "restricted_roles", ["ai_chats"]], ["k/private", "owner_only", []]] as const) {
+    // Brand knowledge: all agents, ticked for AI chats, one per director, one private.
+    for (const [key, vis, slugs] of [["k/all", "all_agents", []], ["k/chats", "restricted_roles", ["ai_chats"]], ["k/cd", "restricted_roles", ["creative_director"]],
+      ["k/ed", "restricted_roles", ["editorial_director"]], ["k/private", "owner_only", []]] as const) {
       await db.query(`INSERT INTO brand_memory_entries (entry_key, version, category, title, body, visibility, allowed_agent_slugs, status, approved_by, approved_at)
         VALUES ($1, 1, 'positioning', $1, 'Text of ' || $1, $2, $3, 'approved', $4, now())`, [key, vis, slugs, owner.id]);
     }
@@ -153,8 +154,12 @@ describe("MCP tools", () => {
     expect(list.data[0]).toMatchObject({ title: "Morning routine test", state: "idea_submitted", script_version: 1 });
     const item = await tool(who, "get_content", { code: list.data[0].code });
     expect(item.data).toMatchObject({ brief: { objective: "Test objective" }, current_script: { version: 1, approved_by_owner: false } });
-    const brand = await tool(who, "get_brand_knowledge");
-    expect(brand.data.map((k: { key: string }) => k.key)).toEqual(["k/chats"]);
+    // A chat reads what its director role is approved for, plus entries ticked for AI chats; never private ones.
+    const keys = async (p: McpPrincipal) => (await tool(p, "get_brand_knowledge")).data.entries.map((k: { key: string }) => k.key);
+    expect(await keys(who)).toEqual(["k/all", "k/chats", "k/ed"]);                               // Claude = Editorial Director
+    expect(await keys({ ...who, app: "ChatGPT" })).toEqual(["k/all", "k/cd", "k/chats"]);          // ChatGPT = Creative Director
+    expect(await keys({ ...who, app: "Claude Code (on a computer)" })).toEqual(["k/chats"]);     // anything else: chat ticks only
+    expect((await tool(who, "get_brand_knowledge")).data).toMatchObject({ count: 3, reading_as: expect.stringMatching(/editorial director/) });
     expect((await tool(who, "get_content", { code: "SAIF-999999" })).text).toBe("No content item SAIF-999999");
     const audited = await one("SELECT count(*)::int AS n FROM audit_log WHERE action = 'mcp_tool_called' AND subject_id = $1", [who.grantId]);
     expect(audited.n).toBeGreaterThanOrEqual(4);

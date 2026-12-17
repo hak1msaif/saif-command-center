@@ -71,7 +71,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <ul className="list-disc space-y-1 pl-4 text-muted">
               <li><span className="text-ink">Claude:</span> Settings, Connectors, Add custom connector. Paste the URL, then sign in here and approve.</li>
               <li><span className="text-ink">ChatGPT:</span> Settings, Apps and Connectors, turn on Developer mode, then Create. Paste the URL, choose OAuth, then sign in here and approve.</li>
-              <li>What they can read: content and scripts, creative briefs, War Room conversations, analytics for your own accounts (views, audience, follower growth, Trial Reels), and only the brand knowledge you tick for &quot;Your AI chats&quot; on the Brand page. No keys, platform sign-ins, users or settings.</li>
+              <li>What they can read: content and scripts, creative briefs, War Room conversations, analytics for your own accounts (views, audience, follower growth, Trial Reels), and brand knowledge: your ChatGPT chat reads what the Creative Director is approved for, your Claude chat what the Editorial Director is approved for, plus anything you tick for &quot;Your AI chats&quot; on the Brand page. No keys, platform sign-ins, users or settings.</li>
             </ul>
             {chats.length === 0 ? <p className="text-muted">No chats connected.</p> : (
               <ul className="divide-y divide-line rounded-lg border border-line">
