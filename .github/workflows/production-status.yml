@@ -258,6 +258,12 @@ jobs:
           \echo '   YouTube analytics rows stored'
           SELECT o.metric_name, o.kind, count(*) AS rows, count(DISTINCT o.publication_id) AS videos, max(o.observed_at) AS latest
           FROM metric_observations o WHERE o.platform = 'youtube' GROUP BY 1, 2 ORDER BY 1, 2;
+          \echo '   YouTube retention curves (youtube:retention job)'
+          SELECT o.breakdown->>'window' AS window, count(DISTINCT o.publication_id) AS videos, count(*) AS rows, max(o.observed_at) AS latest
+          FROM metric_observations o WHERE o.metric_name = 'yta_audienceWatchRatio' AND o.kind = 'distribution' GROUP BY 1 ORDER BY 1;
+          SELECT detail->>'window' AS window, count(*) AS no_curve_from_youtube FROM audit_log WHERE action = 'youtube_retention_empty' GROUP BY 1;
+          SELECT created_at, context->>'outcome' AS outcome, left((context->'result')::text, 260) AS result FROM system_logs
+          WHERE context->>'job' = 'youtube:retention' ORDER BY created_at DESC LIMIT 4;
           \echo '== backups'
           SQL
           ssh prod "ls -la /opt/saif/backups | tail -5" | tee -a status.txt

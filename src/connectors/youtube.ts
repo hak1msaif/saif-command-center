@@ -131,6 +131,7 @@ export interface YtVideo {
 }
 
 export interface DailyRow { day: string; values: Record<string, number> }
+export interface RetentionPoint { ratio: number; watch: number; relative: number }
 
 const num = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : Number(v));
 
@@ -223,6 +224,32 @@ export class YouTubeClient {
       }
     }
     return out;
+  }
+
+  /**
+   * Audience retention curve for one video over a date range (dimensions=elapsedVideoTimeRatio; the report only accepts a
+   * single video). Up to 100 points at 0.01 … 1.00 of the video's length. audienceWatchRatio = share of views still
+   * watching at that point (can exceed 1 with rewatches); relativeRetentionPerformance = 0–1 vs videos of similar length
+   * (0.5 = median). An empty array means YouTube has too few views for that range.
+   */
+  async retention(videoId: string, startDate: string, endDate: string): Promise<RetentionPoint[]> {
+    const u = new URL(ANALYTICS_API);
+    u.searchParams.set("ids", "channel==MINE");
+    u.searchParams.set("startDate", startDate);
+    u.searchParams.set("endDate", endDate);
+    u.searchParams.set("metrics", "audienceWatchRatio,relativeRetentionPerformance");
+    u.searchParams.set("dimensions", "elapsedVideoTimeRatio");
+    u.searchParams.set("filters", `video==${videoId}`);
+    u.searchParams.set("sort", "elapsedVideoTimeRatio");
+    this.analyticsCalls++;
+    const r = await this.get<{ columnHeaders: Array<{ name: string }>; rows?: Array<Array<string | number>> }>(u);
+    const names = r.columnHeaders.map((h) => h.name);
+    const at = (n: string) => names.indexOf(n);
+    return (r.rows ?? []).map((row) => ({
+      ratio: Number(row[at("elapsedVideoTimeRatio")]),
+      watch: Number(row[at("audienceWatchRatio")]),
+      relative: at("relativeRetentionPerformance") >= 0 ? Number(row[at("relativeRetentionPerformance")]) : NaN,
+    })).filter((p) => Number.isFinite(p.ratio) && Number.isFinite(p.watch));
   }
 
   /** Daily per-video report (dimensions=day, filters=video==id). Dates are YYYY-MM-DD, inclusive. */

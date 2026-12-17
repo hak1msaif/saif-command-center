@@ -6,7 +6,8 @@
  *   instagram  hourly: newest 50 media, insights for newest 25   | daily: newest 200, insights for 100
  *              daily catalog: every post (thumbnail URL refresh + like/comment counts), ~1 call per 50 posts
  *   tiktok     every 6 h (once signed in)
- *   youtube    every 6 h (once signed in); daily Analytics for newest 10 over 28 days
+ *   youtube    every 6 h (once signed in); daily Analytics for every upload
+ *   youtube:retention every 6 h; retention curves (first 7 days, first 28 days, lifetime), max 60 calls
  *   competitors daily: public numbers of the accounts Hakim chose (Instagram Business Discovery, YouTube Data API)
  *   studio     outbox every 2 min, polling fallback every 15 min; only when STUDIO_BASE_URL + STUDIO_OUTBOUND_SECRET are set
  *   storage    every 5 min: read finished footage uploads back from the bucket and check their SHA-256; daily: cancel uploads
@@ -26,6 +27,7 @@ import { syncTikTok } from "../src/connectors/tiktokSync.ts";
 import { freshAccessToken } from "../src/connectors/tokens.ts";
 import { YouTubeClient, refreshGoogleToken } from "../src/connectors/youtube.ts";
 import { syncYouTube } from "../src/connectors/youtubeSync.ts";
+import { syncRetention } from "../src/connectors/youtubeRetention.ts";
 import { syncCompetitors } from "../src/competitors/tracking.ts";
 import { loadKey } from "../src/security/crypto.ts";
 import { detectDataQuality } from "../src/quality/detect.ts";
@@ -98,6 +100,18 @@ const youtube = (videoLimit: number, analyticsLimit: number) => async (db: pg.Po
   return ids.length ? out : "not connected";
 };
 
+/** Retention curves (launch week, first 28 days, lifetime) for the owner's uploads; at most 60 Analytics calls per run. */
+const youtubeRetention = async (db: pg.PoolClient, now: Date) => {
+  const ids = await connected(db, "youtube_data");
+  const cfg = { clientId: env.GOOGLE_OAUTH_CLIENT_ID ?? "", clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/google/callback` };
+  const out = [];
+  for (const id of ids) {
+    const t = await freshAccessToken(db, id, key(), keyId, (rt) => refreshGoogleToken(cfg, rt), now);
+    out.push(await syncRetention(db, new YouTubeClient(t.accessToken), { now, limit: 60 }));
+  }
+  return ids.length ? out : "not connected";
+};
+
 /** Competitors Hakim added: Instagram through Business Discovery on the owner's token, YouTube with the owner's Google token. */
 const competitors = async (db: pg.PoolClient, now: Date) => {
   const n = (await db.query("SELECT count(*)::int AS n FROM competitor_profiles WHERE is_active")).rows[0].n as number;
@@ -148,6 +162,8 @@ const JOBS: Job[] = [
   { name: "tiktok:catalog", everyMin: 24 * 60, lockId: 7202, provider: "tiktok_display", run: tiktok(5000) },
   // Every upload + daily Analytics for every video, incremental (final days already stored are not re-fetched).
   { name: "youtube", everyMin: 6 * 60, lockId: 7301, provider: "youtube_data", run: youtube(1000, 1000) },
+  // Audience retention curves per video (one Analytics call per video and window; free). Video intelligence foundation.
+  { name: "youtube:retention", everyMin: 6 * 60, lockId: 7302, provider: "youtube_data", run: youtubeRetention },
   // Public numbers of the competitors Hakim chose; skipped while none are added.
   { name: "competitors", everyMin: 24 * 60, lockId: 7801, run: competitors },
   // Stored thumbnail copies (platform CDN links expire). Newest first, up to 300 per run.

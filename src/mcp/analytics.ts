@@ -6,6 +6,7 @@ import { BREAKOUT_MIN_VIEWS, BREAKOUT_RATIO, MIN_PEERS, breakoutRadar } from "..
 import { productionProgress } from "../metrics/targets.ts";
 import { competitorTable, topCompetitorPosts } from "../competitors/tracking.ts";
 import { listCandidates, matchingSummary } from "../matching/candidates.ts";
+import { retentionCurves, summarizeCurve } from "../connectors/youtubeRetention.ts";
 
 /**
  * Read-only analytics for AI chats (MCP). Same rules as the dashboard: only valid observations (not rejected, not
@@ -273,6 +274,7 @@ export async function videoPerformance(db: Db, idOrMediaId: string) {
   const related = p.master_content_id ? await db.query(
       `SELECT id, platform::text AS platform, is_trial_reel, reel_class::text AS classification, left(coalesce(title, caption), 120) AS title, published_at FROM publications
        WHERE master_content_id = $1 AND id <> $2 ORDER BY published_at`, [p.master_content_id, p.id]) : { rows: [] as any[] };
+  const curves = p.platform === "youtube" ? (await retentionCurves(db, [p.id])).get(p.id) ?? [] : [];
   const ageH = p.at && p.published_at ? (new Date(p.at).getTime() - new Date(p.published_at).getTime()) / 3_600_000 : null;
   const byDay = new Map<string, Record<string, number | boolean | string>>();
   for (const r of daily.rows) {
@@ -302,6 +304,14 @@ export async function videoPerformance(db: Db, idOrMediaId: string) {
       points: downsample(history.rows, 120).map((r) => ({ at: iso(r.observed_at), views: r.value, source: r.source })),
     },
     daily_analytics_last_90_days: byDay.size ? [...byDay.values()] : undefined,
+    retention: p.platform !== "youtube" ? undefined : curves.length ? {
+      note: "YouTube Analytics audience retention. watch_pct = share of views still watching at that point of the video (over 100 means rewatches); relative = 0-1 vs YouTube videos of similar length (0.5 = median). Windows: d7 = first 7 days, d28 = first 28 days, lifetime = publish day to 3 days ago.",
+      windows: curves.map((c) => ({
+        window: c.window, from: c.start, to: c.end, observed_at: c.observedAt,
+        summary: summarizeCurve(c.points, p.duration_ms == null ? null : p.duration_ms / 1000),
+        points: downsample(c.points, 21).map((x) => ({ at_pct: round(x.ratio * 100, 0), watch_pct: round(x.watch * 100, 1), relative: x.relative == null ? null : round(x.relative, 2) })),
+      })),
+    } : { note: "No retention curve stored yet. Curves are collected every 6 hours (launch week once it's 10 days old, first 28 days, lifetime); videos with very few views have none." },
     trial_experiments: variations.rows.length ? variations.rows : undefined,
     same_concept_publications: related.rows.length ? related.rows.map((r) => ({ ...r, published_at: iso(r.published_at) })) : undefined,
   };
