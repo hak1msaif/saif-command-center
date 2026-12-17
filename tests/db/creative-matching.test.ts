@@ -1,14 +1,15 @@
-import type pg from "pg";
+import pg from "pg";
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { captionSimilarity, hamming, imageDhash, probeDurationMs, scorePair } from "../../src/matching/signals.ts";
-import { decideCandidate, generateCandidates, listCandidates, matchingSummary, unlinkPublication } from "../../src/matching/candidates.ts";
+import { confirmHighConfidence, decideCandidate, generateCandidates, listCandidates, matchingSummary, unlinkPublication } from "../../src/matching/candidates.ts";
 import { runMatching } from "../../src/matching/job.ts";
 import { InstagramClient } from "../../src/connectors/instagram.ts";
 import { syncInstagram } from "../../src/connectors/instagramSync.ts";
 import { fakeFetch, path } from "../fakes/graph.ts";
-import { expectDbError, freshDb } from "./helpers.ts";
+import { expectDbError, freshDb, TEST_DB } from "./helpers.ts";
+
 
 let db: pg.Client;
 let ig: string, tt: string, yt: string;
@@ -135,6 +136,30 @@ describe("candidates and owner review", () => {
     expect(r.templateCaptions).toBeGreaterThanOrEqual(1);
     const hit = await one("SELECT count(*)::int AS n FROM creative_match_candidates WHERE pub_a = ANY($1::uuid[]) OR pub_b = ANY($1::uuid[])", [ids]);
     expect(hit.n).toBe(0);
+  });
+
+  it("never suggests caption-only pairs; owner links all high-confidence cross-posts at once, variants stay one by one", async () => {
+    const t = "my honest morning routine as a founder who wakes up at five";
+    const x1 = await pub(ig, "instagram", "reel", { caption: t, h: 700, dur: 41_000, hash: "f0f0f0f0f0f0f0f0" });
+    const x2 = await pub(tt, "tiktok", "video", { caption: t, h: 700.1, dur: 41_000, hash: "f0f0f0f0f0f0f0f1" });
+    const v1 = await pub(ig, "instagram", "reel", { caption: t, h: 701, dur: 41_000, hash: "f0f0f0f0f0f0f0f0" });
+    const lone1 = await pub(ig, "instagram", "reel", { caption: "why most sales reps quit in the first ninety days", h: 800 });
+    const lone2 = await pub(tt, "tiktok", "video", { caption: "why most sales reps quit in the first ninety days", h: 800.2 });
+    await generateCandidates(db);
+    const captionOnly = await one("SELECT count(*)::int AS n FROM creative_match_candidates WHERE pub_a = ANY($1::uuid[]) OR pub_b = ANY($1::uuid[])", [[lone1, lone2]]);
+    expect(captionOnly.n).toBe(0);
+    const pool = new pg.Pool({ connectionString: TEST_DB, max: 2 });
+    await expectDbError(confirmHighConfidence(pool, admin), /Only the owner/);
+    const highBefore = await one("SELECT count(*)::int AS n FROM creative_match_candidates WHERE status='pending' AND confidence='high' AND relation='cross_post'");
+    expect(highBefore.n).toBeGreaterThanOrEqual(1);
+    const r = await confirmHighConfidence(pool, owner);
+    await pool.end();
+    expect(r.confirmed).toBeGreaterThanOrEqual(1);
+    const linked = await one("SELECT count(DISTINCT master_content_id)::int AS m, count(*)::int AS n FROM publications WHERE id = ANY($1::uuid[]) AND master_content_id IS NOT NULL", [[x1, x2]]);
+    expect(linked).toEqual({ m: 1, n: 2 });
+    // the bulk action confirms cross-posts only; no same-platform variant pair is confirmed by it
+    expect((await one("SELECT count(*)::int AS n FROM creative_match_candidates WHERE relation = 'variant' AND status = 'confirmed' AND (pub_a = $1 OR pub_b = $1)", [v1])).n).toBe(0);
+    expect((await one("SELECT count(*)::int AS n FROM creative_match_candidates WHERE status='pending' AND confidence='high' AND relation='cross_post'")).n).toBe(0);
   });
 
   it("refuses to merge two different masters and never unlinks production links", async () => {

@@ -5,7 +5,7 @@ import { Badge, ButtonLink, Card, CardHeader, EmptyState, Notice, PageHeader, Se
 import { Thumb } from "../../../../components/thumb";
 import { PlatformIcon } from "../../../../components/platform";
 import { fmtDate, fmtDuration, fmtInt } from "../../../../lib/format";
-import { decideMatchAction, unlinkMatchAction } from "./actions";
+import { confirmHighAction, decideMatchAction, unlinkMatchAction } from "./actions";
 
 export const metadata = { title: "Match posts across platforms" };
 type SP = Promise<Record<string, string | string[] | undefined>>;
@@ -63,10 +63,10 @@ export default async function MatchesPage({ searchParams }: { searchParams: SP }
   );
   const sig = (s: Signals) => (
     <ul className="flex flex-wrap gap-x-3 gap-y-1 text-2xs text-muted">
-      <li>Caption {s.caption === null ? "too short to compare" : `${Math.round(s.caption * 100)}% alike`}</li>
+      <li>Caption {s.caption == null ? "too short to compare" : `${Math.round(s.caption * 100)}% alike`}</li>
       <li>{s.hoursApart} h apart</li>
-      <li>Length {s.durationDiffS === null ? "unknown" : s.durationDiffS === 0 ? "identical" : `${s.durationDiffS} s apart`}</li>
-      <li>Thumbnail {s.thumbDistance === null ? "not fingerprinted" : s.thumbDistance <= 8 ? "same frame" : s.thumbDistance <= 14 ? "similar" : "different"}</li>
+      <li>Length {s.durationDiffS == null ? "unknown" : s.durationDiffS === 0 ? "identical" : `${s.durationDiffS} s apart`}</li>
+      <li>Thumbnail {s.thumbDistance == null ? "not fingerprinted" : s.thumbDistance <= 8 ? "same frame" : s.thumbDistance <= 14 ? "similar" : "different"}</li>
     </ul>
   );
 
@@ -106,6 +106,13 @@ export default async function MatchesPage({ searchParams }: { searchParams: SP }
         <Segmented label="Status" active={f.status!} items={[{ key: "pending", label: "To review", href: qs({ status: undefined }) }, { key: "confirmed", label: "Confirmed", href: qs({ status: "confirmed" }) }, { key: "rejected", label: "Rejected", href: qs({ status: "rejected" }) }]} />
         <Segmented label="Confidence" active={f.confidence!} items={(["all", "high", "medium", "low"] as const).map((k) => ({ key: k, label: k === "all" ? "Any confidence" : k[0]!.toUpperCase() + k.slice(1), href: qs({ confidence: k === "all" ? undefined : k }) }))} />
         <Segmented label="Kind" active={f.relation!} items={[{ key: "all", label: "Both", href: qs({ relation: undefined }) }, { key: "cross_post", label: "Across platforms", href: qs({ relation: "cross_post" }) }, { key: "variant", label: "Same platform (variants)", href: qs({ relation: "variant" }) }]} />
+        {isOwner && c.pending_high_cross > 0 && (
+          <form action={confirmHighAction} className="ml-auto flex items-center gap-2">
+            <input type="hidden" name="back" value={back} />
+            <span className="text-xs text-muted">Caption, timing and thumbnail or length all agree</span>
+            <button className={buttonCls("primary")}>Link all {fmtInt(c.pending_high_cross)} high-confidence cross-posts</button>
+          </form>
+        )}
       </div>
 
       {list.rows.length === 0 ? (

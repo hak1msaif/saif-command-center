@@ -22,7 +22,7 @@ export async function runMatching(db: pg.PoolClient | pg.Client, opts: { now?: D
       `SELECT t.publication_id AS id, t.bytes FROM thumbnail_cache t JOIN publications p ON p.id = t.publication_id
         WHERE t.bytes IS NOT NULL AND p.media_kind IN (${KINDS})
           AND (p.thumb_dhash_at IS NULL OR p.thumb_dhash_at < t.fetched_at)
-        ORDER BY p.published_at DESC NULLS LAST LIMIT $1`, [opts.hashLimit ?? 800])).rows as Array<{ id: string; bytes: Buffer }>;
+        ORDER BY p.published_at DESC NULLS LAST LIMIT $1`, [opts.hashLimit ?? 1500])).rows as Array<{ id: string; bytes: Buffer }>;
     let hashed = 0; const hashErrors: string[] = [];
     for (const r of toHash) {
       try {
