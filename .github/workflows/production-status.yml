@@ -205,6 +205,22 @@ jobs:
           FROM agent_tasks t JOIN ai_agents a ON a.id = t.agent_id WHERE t.status = 'failed' AND t.created_at > now() - interval '7 days' ORDER BY t.updated_at DESC LIMIT 15;
           \echo '== creative matching'
           SELECT CASE WHEN to_regclass('public.creative_match_candidates') IS NULL THEN 'not migrated yet' ELSE 'migrated' END AS state;
+          \echo '   last matching runs'
+          SELECT created_at, message, context->'result' AS result FROM system_logs
+          WHERE service='worker' AND context->>'job'='matching' ORDER BY created_at DESC LIMIT 3;
+          \echo '   video posts per platform: fingerprints, durations, Reel file links'
+          SELECT p.platform, count(*) AS posts, count(p.thumb_dhash) AS fingerprinted, count(p.duration_ms) AS with_duration,
+                 count(*) FILTER (WHERE p.duration_source='probe') AS probed, count(*) FILTER (WHERE p.duration_source='probe_failed') AS probe_failed,
+                 count(p.video_url) AS with_video_url, count(p.master_content_id) AS linked, count(p.variant_of) AS variants
+          FROM publications p JOIN social_accounts a ON a.id=p.social_account_id
+          WHERE a.is_owned AND p.deleted_on_platform_at IS NULL AND p.media_kind IN ('reel','video','short','long_form') GROUP BY 1 ORDER BY 1;
+          \echo '   candidates by relation, confidence, status'
+          SELECT relation, confidence, status, count(*), round(avg(score)::numeric,2) AS avg_score FROM creative_match_candidates GROUP BY 1,2,3 ORDER BY 1,2,3;
+          \echo '   top pending candidates'
+          SELECT c.relation, c.confidence, round(c.score::numeric,2) AS score, pa.platform AS a, pa.published_at::date AS a_day, pb.platform AS b, pb.published_at::date AS b_day,
+                 left(regexp_replace(coalesce(pa.caption,''),'\s+',' ','g'),50) AS a_caption, c.signals
+          FROM creative_match_candidates c JOIN publications pa ON pa.id=c.pub_a JOIN publications pb ON pb.id=c.pub_b
+          WHERE c.status='pending' ORDER BY c.score DESC LIMIT 12;
           \echo '== MCP connections (AI chats)'
           SELECT c.client_name, g.scopes, g.created_at, g.last_used_at, g.revoked_at, g.id AS grant_id
           FROM mcp_grants g JOIN mcp_clients c USING (client_id) ORDER BY g.created_at;
