@@ -26,7 +26,8 @@ export interface ModelRequest {
 
 /**
  * Held back from the budget before a call that may search: search fees ($5 per 1k web searches or X posts fetched) and the
- * extra pages it reads come on top of the answer's own tokens. The real cost, reported by xAI, is what gets recorded.
+ * pages it reads come on top of the answer's own tokens. A live check on 2026-12-17 cost $0.62 (253k input tokens read),
+ * so half a dollar is held back; the real cost, reported by xAI, is what gets recorded and counts against the daily and monthly caps.
  */
 export const SEARCH_RESERVE_USD = 0.5;
 

@@ -42,11 +42,12 @@ describe("OpenAI and xAI provider", () => {
     let body: Record<string, any> | undefined;
     const p = new OpenAICompatibleProvider("xai", "xai-k", (async (_u: string, init: RequestInit) => {
       body = JSON.parse(String(init.body));
-      const r = response('{"ok":1}', "grok-4.7");
+      const r = response('{"ok":"Site is x.com <grok type=\\"render_inline_citation\\" citation_id=\\"81\\" />."}', "grok-4.7");
       return reply({ ...r, usage: { ...r.usage, cost_in_usd_ticks: 312_000_000 } });   // $0.0312
     }) as unknown as typeof fetch);
     const r = await p.complete({ ...req, model: "grok-4.7", liveSearch: true });
     expect(body!.tools).toEqual([{ type: "web_search" }, { type: "x_search" }]);
+    expect(r.output).toEqual({ ok: "Site is x.com." });
     expect(r.costUsd).toBeCloseTo(0.0312, 6);
     // OpenAI never gets the xAI tools, even if asked.
     let openaiBody: Record<string, any> | undefined;

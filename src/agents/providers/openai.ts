@@ -53,7 +53,8 @@ export class OpenAICompatibleProvider implements AgentProvider {
     const parts = res.output.flatMap((o) => (o.type === "message" ? o.content : []));
     const refusal = parts.find((p) => p.type === "refusal");
     if (refusal && refusal.type === "refusal") throw new ProviderError(`${label} declined this request`, "fatal", usage);
-    const text = res.output_text || parts.flatMap((p) => (p.type === "output_text" ? [p.text] : [])).join("");
+    // Grok marks citations inline with <grok type="render_inline_citation" ... /> tags; the links are in the answer itself.
+    const text = (res.output_text || parts.flatMap((p) => (p.type === "output_text" ? [p.text] : [])).join("")).replace(/\s*<grok\b[^>]*\/>/g, "");
     let output: unknown;
     try {
       output = JSON.parse(text);
