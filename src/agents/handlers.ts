@@ -13,10 +13,12 @@ const fail = (m: string) => Object.assign(new Error(m), { code: "P0001" });
 export interface Prepared { system: string; prompt: string; schema: Record<string, unknown> }
 
 /** What a handler knows about the task it is preparing or finishing. */
-export interface TaskContext { id: string; code: string; agentId: string; agentSlug: string; depth: number; threadId: string | null; parentTaskId: string | null }
+export interface TaskContext { id: string; code: string; agentId: string; agentSlug: string; depth: number; threadId: string | null; parentTaskId: string | null; liveSearch?: boolean }
 
 export interface TaskHandler<I = unknown, O = unknown> {
   kind: string;
+  /** May use live web and X search when the agent runs on a provider that offers it (Grok). */
+  liveSearch?: boolean;
   /** The agent that takes this kind; kinds without one name the agent when the task is created. */
   agentSlug?: string;
   label: string;

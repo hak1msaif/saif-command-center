@@ -20,7 +20,16 @@ export interface ModelRequest {
   maxTokens: number;
   effort?: Effort;
   timeoutMs: number;
+  /** Let the model search the web and X while answering (xAI's built-in tools; other providers ignore it). */
+  liveSearch?: boolean;
 }
+
+/**
+ * Held back from the budget before a call that may search: search fees ($5 per 1k web searches or X posts fetched) and the
+ * pages it reads come on top of the answer's own tokens. A live check on 2026-12-17 cost $0.62 (253k input tokens read),
+ * so half a dollar is held back; the real cost, reported by xAI, is what gets recorded and counts against the daily and monthly caps.
+ */
+export const SEARCH_RESERVE_USD = 0.5;
 
 export interface ModelResult {
   output: unknown;

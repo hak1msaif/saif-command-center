@@ -38,6 +38,24 @@ describe("OpenAI and xAI provider", () => {
     expect(r.costUsd).toBe(0.005);
   });
 
+  it("xAI with live search: web and X search tools, cost taken from xAI's own figure", async () => {
+    let body: Record<string, any> | undefined;
+    const p = new OpenAICompatibleProvider("xai", "xai-k", (async (_u: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body));
+      const r = response('{"ok":"Site is x.com <grok type=\\"render_inline_citation\\" citation_id=\\"81\\" />."}', "grok-4.7");
+      return reply({ ...r, usage: { ...r.usage, cost_in_usd_ticks: 312_000_000 } });   // $0.0312
+    }) as unknown as typeof fetch);
+    const r = await p.complete({ ...req, model: "grok-4.7", liveSearch: true });
+    expect(body!.tools).toEqual([{ type: "web_search" }, { type: "x_search" }]);
+    expect(r.output).toEqual({ ok: "Site is x.com." });
+    expect(r.costUsd).toBeCloseTo(0.0312, 6);
+    // OpenAI never gets the xAI tools, even if asked.
+    let openaiBody: Record<string, any> | undefined;
+    const o = new OpenAICompatibleProvider("openai", "k", (async (_u: string, init: RequestInit) => { openaiBody = JSON.parse(String(init.body)); return reply(response('{"ok":1}', "gpt-6.3-astra")); }) as unknown as typeof fetch);
+    await o.complete({ ...req, liveSearch: true });
+    expect(openaiBody!.tools).toBeUndefined();
+  });
+
   it("no quota blocks the task; a rate limit retries; a refusal is final", async () => {
     const quota = new OpenAICompatibleProvider("openai", "k", (async () => reply({ error: { message: "You exceeded your current quota", type: "insufficient_quota", code: "insufficient_quota" } }, 429)) as unknown as typeof fetch);
     await expect(quota.complete(req)).rejects.toMatchObject({ kind: "blocked", message: /no credits/ });
