@@ -26,7 +26,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: SP 
   const nextM = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 7);
   const monthLabel = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(first);
   const monthRows = rows.filter((r) => r.day.startsWith(m));
-  const totals = { posts: monthRows.reduce((s, r) => s + r.regular + r.trial, 0), trial: monthRows.reduce((s, r) => s + r.trial, 0), active: new Set(monthRows.map((r) => r.day)).size };
+  const totals = { posts: monthRows.reduce((s, r) => s + r.regular + r.trial + r.unclassified, 0), trial: monthRows.reduce((s, r) => s + r.trial, 0), active: new Set(monthRows.map((r) => r.day)).size };
   const plat = ctx.platform ? `&platform=${ctx.platform}` : "";
   return (
     <div className="space-y-4">
@@ -51,7 +51,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: SP 
           {Array.from({ length: daysIn }, (_, i) => {
             const day = `${m}-${String(i + 1).padStart(2, "0")}`;
             const items = byDay.get(day) ?? [];
-            const n = items.reduce((s, r) => s + r.regular + r.trial, 0);
+            const n = items.reduce((s, r) => s + r.regular + r.trial + r.unclassified, 0);
             const views = items.reduce((s, r) => s + (r.views ?? 0), 0);
             const isToday = day === today;
             const inner = (
@@ -62,7 +62,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: SP 
                     {items.map((r) => (
                       <div key={r.platform} className="flex items-center gap-1 text-2xs">
                         <PlatformIcon platform={r.platform} className="size-3" />
-                        <span className="num">{r.regular + r.trial}</span>
+                        <span className="num">{r.regular + r.trial + r.unclassified}</span>
                         {r.trial > 0 && <span className="hidden text-red-300 md:inline">({r.trial} trial)</span>}
                       </div>
                     ))}

@@ -1,4 +1,5 @@
 import "server-only";
+import { isOriginalSql } from "../../../src/trials/classification";
 import { db } from "../db";
 import type { Platform } from "../context";
 import { contentLibrary, type ContentItem } from "./content";
@@ -69,7 +70,9 @@ export async function peerStats(item: ContentItem): Promise<PeerStats | null> {
             AND NOT EXISTS (SELECT 1 FROM metric_observations c WHERE c.supersedes_id = o.id)
             AND extract(epoch FROM o.observed_at - p.published_at) / 3600 BETWEEN $3 AND $4
           ORDER BY o.observed_at DESC LIMIT 1) vr ON true
-       WHERE p.platform = $1::platform AND p.is_trial_reel = $2 AND p.id <> $5),
+       -- Instagram Reels: classified Reels only against classified Reels of the same kind; an unclassified Reel against every Reel.
+       WHERE p.platform = $1::platform AND p.id <> $5
+         AND CASE $2::text WHEN 'any' THEN p.media_kind = 'reel' WHEN 'trial' THEN p.is_trial_reel ELSE ${isOriginalSql("p")} END),
      peers AS (
        -- every peer value comes from the same collection run as its age-matched views figure
        SELECT lv.id, lv.views,
@@ -86,7 +89,7 @@ export async function peerStats(item: ContentItem): Promise<PeerStats | null> {
        percentile_cont(0.5) WITHIN GROUP (ORDER BY avgwatch)::float8 AS "medianAvgWatchMs",
        (count(*) FILTER (WHERE views < $6)::float8 / nullif(count(*), 0) * 100) AS "viewsPercentile"
      FROM peers`,
-    [item.platform, item.isTrialReel, ageFrom, ageTo, item.id, item.values.views],
+    [item.platform, item.reelClass === "unclassified" ? "any" : item.isTrialReel ? "trial" : "original", ageFrom, ageTo, item.id, item.values.views],
   )).rows[0];
   return { ...r, ageFrom, ageTo };
 }

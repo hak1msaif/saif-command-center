@@ -21,10 +21,11 @@ const nyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America
 async function pub(acct: string, platform: string, hoursAgo: number, o: { trial?: boolean; grid?: boolean | null; kind?: string; durationS?: number } = {}) {
   const grid = o.grid === undefined ? (platform === "instagram" ? !o.trial : null) : o.grid;
   return (await one(
-    `INSERT INTO publications (social_account_id, platform, platform_media_id, media_kind, caption, published_at, is_trial_reel, profile_grid_visible, duration_ms)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+    `INSERT INTO publications (social_account_id, platform, platform_media_id, media_kind, caption, published_at, is_trial_reel, profile_grid_visible, duration_ms,
+                               reel_class, reel_class_source)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::reel_class, CASE WHEN $10 = 'unclassified' THEN 'none' ELSE 'owner' END) RETURNING id`,
     [acct, platform, `m${media++}`, o.kind ?? (platform === "instagram" ? "reel" : "video"), `post ${media}`, at(hoursAgo), !!o.trial, grid,
-      o.durationS === undefined ? null : o.durationS * 1000])).id as string;
+      o.durationS === undefined ? null : o.durationS * 1000, grid === null ? "unclassified" : o.trial ? "trial" : "original"])).id as string;
 }
 async function views(acct: string, platform: string, p: string, value: number, hoursAgo: number) {
   await db.query(
@@ -114,7 +115,7 @@ describe("breakout radar", () => {
     const r = (id: string) => radar.find((x) => x.id === id)!;
     expect(r(hot)).toMatchObject({ status: "breakout", peers: 6, group: "Trial Reels" });
     expect(r(hot).peerMedian).toBe(1250);
-    expect(r(regular)).toMatchObject({ status: "not_enough_history", peers: 2, group: "regular Reels" });
+    expect(r(regular)).toMatchObject({ status: "not_enough_history", peers: 2, group: "original Reels" });
     // Unclassified Reels compare with every Reel: 6 trials + 2 regular (+ the classified recent ones are newer, so excluded).
     expect(r(unclassified)).toMatchObject({ peers: 8, group: "all Reels (not classified yet)" });
     const mcp = await breakouts(db, { hours: 72 });
@@ -130,7 +131,7 @@ describe("Reel classification", () => {
     await expectDbError(classifyReels(db, admin, ids, "trial"), /Only the owner/);
     const classified = await one("SELECT id FROM publications WHERE is_trial_reel LIMIT 1");
     expect(await classifyReels(db, owner, [...ids.slice(0, 1), classified.id], "trial")).toBe(1);
-    expect(await one("SELECT is_trial_reel, profile_grid_visible FROM publications WHERE id = $1", [ids[0]])).toEqual({ is_trial_reel: true, profile_grid_visible: false });
+    expect(await one("SELECT is_trial_reel, reel_class::text AS cls, reel_class_source AS src FROM publications WHERE id = $1", [ids[0]])).toEqual({ is_trial_reel: true, cls: "trial", src: "owner" });
     await expectDbError(classifyReels(db, owner, [ids[0]!], "regular"), /already classified/);
     expect(await classifyReels(db, owner, ids.slice(1), "regular")).toBe(ids.length - 1);
     expect((await unclassifiedReels(db)).total).toBe(0);

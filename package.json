@@ -15,7 +15,6 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "budget": "tsx scripts/polling-budget.ts",
     "import:buzzfy": "tsx scripts/import-buzzfy.ts",
-    "confirm:trials": "tsx scripts/confirm-trial-reels.ts",
     "sync:instagram": "tsx scripts/sync-instagram.ts",
     "connect": "tsx scripts/connect.ts",
     "sync:tiktok": "tsx scripts/sync-platform.ts tiktok",

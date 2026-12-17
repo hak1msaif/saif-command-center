@@ -142,6 +142,43 @@ jobs:
           \echo '   last worker runs of daily-cycle and publishing'
           SELECT DISTINCT ON (context->>'job') context->>'job' AS job, created_at, message, context->'result' AS result
           FROM system_logs WHERE service='worker' AND context->>'job' IN ('daily-cycle','publishing') ORDER BY context->>'job', created_at DESC;
+          \echo '== data integrity audit: Instagram Reel classification'
+          SELECT p.media_kind, p.is_trial_reel, p.profile_grid_visible, coalesce(p.match_method,'-') AS match_method,
+                 (p.deleted_on_platform_at IS NOT NULL) AS deleted, count(*), min(p.published_at)::date AS first, max(p.published_at)::date AS last
+          FROM publications p JOIN social_accounts a ON a.id=p.social_account_id
+          WHERE a.is_owned AND p.platform='instagram' GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5;
+          \echo '   classification audit trail'
+          SELECT action, actor_service, created_at, left(detail::text, 400) AS detail FROM audit_log
+          WHERE action IN ('confirm_hidden_reels_as_trials','reels_classified') ORDER BY created_at;
+          \echo '   experiments, variations, master creatives'
+          SELECT (SELECT count(*) FROM trial_experiments) AS experiments, (SELECT count(*) FROM trial_variations) AS variations,
+                 (SELECT count(*) FROM trial_variations WHERE publication_id IS NOT NULL) AS variations_linked,
+                 (SELECT count(*) FROM master_contents) AS master_creatives;
+          SELECT p.platform, p.media_kind, count(*) AS posts, count(p.master_content_id) AS linked_to_master, count(DISTINCT p.master_content_id) AS masters,
+                 count(p.duration_ms) AS with_duration, count(p.caption) AS with_caption, count(p.thumbnail_url) AS with_thumb
+          FROM publications p JOIN social_accounts a ON a.id=p.social_account_id WHERE a.is_owned GROUP BY 1,2 ORDER BY 1,2;
+          SELECT match_method, count(*) FROM publications WHERE master_content_id IS NOT NULL GROUP BY 1;
+          \echo '   production targets setting'
+          SELECT key, value, updated_at FROM app_settings WHERE key IN ('production_targets','follower_goals');
+          \echo '   brand knowledge categories (current)'
+          SELECT category, status, visibility, count(*) FROM brand_memory_entries WHERE is_current GROUP BY 1,2,3 ORDER BY 1,2,3;
+          \echo '== analytics coverage'
+          SELECT o.platform, CASE WHEN o.publication_id IS NULL THEN 'account' ELSE 'post' END AS level, o.metric_name,
+                 (SELECT string_agg(DISTINCT k, ',') FROM jsonb_object_keys(o.breakdown) k) AS breakdown_keys,
+                 o.source, count(*) AS rows, count(DISTINCT o.publication_id) AS posts, min(o.observed_at)::date AS first, max(o.observed_at) AS latest
+          FROM metric_observations o GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5;
+          \echo '   follower history depth per platform (distinct days)'
+          SELECT platform, metric_name, count(DISTINCT observed_at::date) AS days, min(observed_at)::date AS first, max(observed_at)::date AS last
+          FROM metric_observations WHERE publication_id IS NULL AND metric_name IN ('account_followers_count','account_follower_count','data_subscriberCount','account_follows_and_unfollows','day_subscribersGained')
+          GROUP BY 1,2 ORDER BY 1,2;
+          \echo '   posts with no views snapshot at all, by platform'
+          SELECT p.platform, count(*) AS posts, count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM metric_observations o WHERE o.publication_id=p.id)) AS no_observations,
+                 count(*) FILTER (WHERE (SELECT count(DISTINCT o.observed_at::date) FROM metric_observations o WHERE o.publication_id=p.id) >= 2) AS two_plus_days
+          FROM publications p JOIN social_accounts a ON a.id=p.social_account_id WHERE a.is_owned GROUP BY 1;
+          \echo '   sync runs per job, last 7 days'
+          SELECT context->>'job' AS job, count(*) FILTER (WHERE message='job done') AS done, count(*) FILTER (WHERE message='job failed') AS failed,
+                 min(created_at) AS first, max(created_at) AS last
+          FROM system_logs WHERE service='worker' AND created_at > now() - interval '7 days' AND context ? 'job' GROUP BY 1 ORDER BY 1;
           \echo '== MCP connections (AI chats)'
           SELECT c.client_name, g.scopes, g.created_at, g.last_used_at, g.revoked_at, g.id AS grant_id
           FROM mcp_grants g JOIN mcp_clients c USING (client_id) ORDER BY g.created_at;
@@ -151,6 +188,9 @@ jobs:
                  (array_agg(a.detail->>'error' ORDER BY a.created_at DESC) FILTER (WHERE a.detail->>'error' IS NOT NULL))[1] AS last_error
           FROM audit_log a LEFT JOIN mcp_grants g ON g.id::text = a.subject_id LEFT JOIN mcp_clients c ON c.client_id = g.client_id
           WHERE a.action='mcp_tool_called' AND a.created_at > now() - interval '3 days' GROUP BY 1,2,3 ORDER BY 2,3;
+          \echo '   last MCP calls (detail)'
+          SELECT a.created_at, c.client_name, left(a.detail::text, 300) AS detail FROM audit_log a LEFT JOIN mcp_grants g ON g.id::text = a.subject_id
+          LEFT JOIN mcp_clients c ON c.client_id = g.client_id WHERE a.action='mcp_tool_called' ORDER BY a.created_at DESC LIMIT 25;
           \echo '== backups'
           SQL
           ssh prod "ls -la /opt/saif/backups | tail -5" | tee -a status.txt

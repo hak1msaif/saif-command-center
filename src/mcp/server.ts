@@ -34,11 +34,12 @@ export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpS
 
   const run = (tool: string, scope: "saif:read" | "saif:propose", fn: (args: any) => Promise<unknown>) => async (args: any) => {
     const started = Date.now();
-    let ok = true, error: string | null = null;
+    let ok = true, error: string | null = null, resultCount: number | null = null;
     try {
       if (!who.scopes.includes(scope)) throw Object.assign(new Error(`This connection wasn't approved for ${scope}`), { code: "P0001" });
       if (rateLimited(who.grantId)) throw Object.assign(new Error("Too many calls; wait a minute"), { code: "P0001" });
       const out = await fn(args ?? {});
+      resultCount = countOf(out);
       return { content: [{ type: "text" as const, text: JSON.stringify(out, null, 1) }] };
     } catch (e) {
       ok = false;
@@ -47,10 +48,17 @@ export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpS
       if (!known) console.error("[mcp]", tool, e);
       return { content: [{ type: "text" as const, text: error }], isError: true };
     } finally {
-      const idArgs = Object.fromEntries(Object.entries(args ?? {}).filter(([k]) => ["code", "id", "state", "to", "thread_id", "limit", "platform", "days", "since", "until", "trial", "sort", "offset"].includes(k)));
+      const idArgs = Object.fromEntries(Object.entries(args ?? {}).filter(([k]) => ["code", "id", "state", "to", "thread_id", "limit", "platform", "days", "since", "until", "trial", "classification", "sort", "offset", "hours"].includes(k)));
       await db.query("INSERT INTO audit_log (actor_user_id, actor_service, action, subject_type, subject_id, detail) VALUES ($1, $2, 'mcp_tool_called', 'mcp_grant', $3, $4)",
-        [who.userId, `mcp:${who.app}`, who.grantId, JSON.stringify({ tool, ok, error, args: idArgs, ms: Date.now() - started })]).catch((e) => console.error("[mcp] audit", e));
+        [who.userId, `mcp:${who.app}`, who.grantId, JSON.stringify({ tool, ok, error, args: idArgs, count: resultCount, ms: Date.now() - started })]).catch((e) => console.error("[mcp] audit", e));
     }
+  };
+  const countOf = (out: unknown): number | null => {
+    if (!out || typeof out !== "object") return null;
+    const o = out as Record<string, unknown>;
+    if (typeof o.count === "number") return o.count;
+    for (const k of ["entries", "videos", "items", "conversations", "trials", "posts", "competitors", "reels"]) if (Array.isArray(o[k])) return (o[k] as unknown[]).length;
+    return Array.isArray(out) ? out.length : null;
   };
   const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 
@@ -108,7 +116,8 @@ export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpS
       platform,
       since: z.string().max(30).optional().describe("Published on or after this date, e.g. 2026-11-01"),
       until: z.string().max(30).optional().describe("Published before this date"),
-      trial: z.boolean().optional().describe("true = only Instagram Trial Reels, false = only regular posts"),
+      trial: z.boolean().optional().describe("true = only Instagram Trial Reels (incl. graduated), false = only original posts (unclassified Instagram Reels excluded)"),
+      classification: z.enum(["original", "trial", "graduated_trial", "unclassified"]).optional().describe("Instagram Reels with this classification"),
       search: z.string().max(100).optional().describe("Text in the caption or title, or a platform media id"),
       sort: z.enum(["published", "views", "engagement_rate", "shares_per_1k", "saves_per_1k"]).optional(),
       limit: z.number().int().min(1).max(50).optional(),
@@ -148,6 +157,16 @@ export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpS
     }),
     annotations: read,
   }, run("get_trial_reel_results", "saif:read", (a) => A.trialReelResults(db, a)));
+
+  server.registerTool("get_reel_classification", {
+    title: "Instagram Reel classification",
+    description: "How Hakim's Instagram Reels are classified (original, Trial Reel, graduated Trial Reel, unclassified), where each label came from, how many are locked, recent corrections, and a list of Reels in one class. Instagram's API has no Trial Reel field, so unclassified means unknown and is excluded from trial/original benchmarks.",
+    inputSchema: z.object({
+      classification: z.enum(["original", "trial", "graduated_trial", "unclassified"]).optional().describe("List Reels with this classification (default: none listed)"),
+      limit: z.number().int().min(1).max(50).optional(),
+    }),
+    annotations: read,
+  }, run("get_reel_classification", "saif:read", (a) => A.reelClassification(db, a)));
 
   server.registerTool("get_breakouts", {
     title: "Breakout radar",

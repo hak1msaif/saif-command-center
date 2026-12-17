@@ -107,10 +107,12 @@ export async function syncInstagram(db: pg.ClientBase, client: InstagramClient, 
     const kind = mediaKindOf(m);
     const r = await db.query(
       `INSERT INTO publications (social_account_id, platform, platform_media_id, media_kind, media_product_type, caption, permalink,
-                                 thumbnail_url, thumbnail_fetched_at, published_at)
-       VALUES ($1,'instagram',$2,$3,$4,$5,$6,$7,$8,$9)
+                                 thumbnail_url, thumbnail_fetched_at, published_at, shared_to_feed, shared_to_feed_seen_at)
+       VALUES ($1,'instagram',$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $10::boolean IS NULL THEN NULL ELSE $11::timestamptz END)
        ON CONFLICT (platform, platform_media_id) DO UPDATE SET
          media_product_type = EXCLUDED.media_product_type,
+         shared_to_feed = COALESCE(EXCLUDED.shared_to_feed, publications.shared_to_feed),
+         shared_to_feed_seen_at = COALESCE(EXCLUDED.shared_to_feed_seen_at, publications.shared_to_feed_seen_at),
          caption = COALESCE(EXCLUDED.caption, publications.caption),
          permalink = COALESCE(EXCLUDED.permalink, publications.permalink),
          thumbnail_url = COALESCE(EXCLUDED.thumbnail_url, publications.thumbnail_url),
@@ -120,6 +122,7 @@ export async function syncInstagram(db: pg.ClientBase, client: InstagramClient, 
       [
         accountId, m.id, kind, m.media_product_type ?? null, m.caption ?? null, m.permalink ?? null,
         m.thumbnail_url ?? (m.media_type !== "VIDEO" ? m.media_url : null) ?? null, m.thumbnail_url || m.media_url ? now : null, new Date(m.timestamp),
+        typeof m.is_shared_to_feed === "boolean" ? m.is_shared_to_feed : null, now,
       ],
     );
     pubIds.set(m.id, r.rows[0].id);

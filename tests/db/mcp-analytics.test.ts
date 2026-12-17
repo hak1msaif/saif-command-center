@@ -16,9 +16,9 @@ const one = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).r
 
 async function pub(acct: string, platform: string, mediaId: string, hoursAgo: number, o: { trial?: boolean; kind?: string; caption?: string } = {}) {
   return (await one(
-    `INSERT INTO publications (social_account_id, platform, platform_media_id, media_kind, caption, published_at, is_trial_reel, profile_grid_visible)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-    [acct, platform, mediaId, o.kind ?? "reel", o.caption ?? mediaId, at(hoursAgo), !!o.trial, !o.trial])).id as string;
+    `INSERT INTO publications (social_account_id, platform, platform_media_id, media_kind, caption, published_at, is_trial_reel, profile_grid_visible, reel_class, reel_class_source)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::reel_class, 'owner') RETURNING id`,
+    [acct, platform, mediaId, o.kind ?? "reel", o.caption ?? mediaId, at(hoursAgo), !!o.trial, !o.trial, o.trial ? "trial" : "original"])).id as string;
 }
 async function obs(acct: string, platform: string, pubId: string | null, metric: string, value: number, hoursAgo: number,
   o: { kind?: string; source?: string; quality?: string; breakdown?: object; start?: Date; end?: Date; supersedes?: string } = {}) {
@@ -111,7 +111,7 @@ describe("MCP analytics", () => {
     expect(o.accounts.map((a) => a.handle)).toEqual(["hak1msaif", "hak1m"]);
     const a = o.accounts[0]!;
     expect(a.followers).toMatchObject({ current: 32_300, change_in_window: 2_300 });
-    expect(a.posts_published_in_window).toMatchObject({ posts: 5, trial_reels: 3, regular_posts: 2 });
+    expect(a.posts_published_in_window).toMatchObject({ posts: 5, trial_reels: 3, original_posts: 2 });
     // Reel A uses its last valid views (the 2 h run), not the rejected 99,999.
     expect(a.posts_published_in_window.views).toBe(10_000 + 2_000 + 30_000 + 10_000 + 900);
     const views = a.account_totals!.filter((w) => w.metric === "account_views");

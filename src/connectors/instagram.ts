@@ -49,6 +49,8 @@ export interface IgMedia {
   timestamp: string;
   like_count?: number;
   comments_count?: number;
+  /** Reels only: whether the Reel also appears in the Feed. Not a Trial Reel flag. */
+  is_shared_to_feed?: boolean;
 }
 
 export interface IgInsightValue {
@@ -204,7 +206,7 @@ export class InstagramClient {
     const out: IgMedia[] = [];
     let next: string | undefined;
     let params: Record<string, string> = {
-      fields: "id,media_type,media_product_type,caption,permalink,thumbnail_url,media_url,timestamp,like_count,comments_count",
+      fields: "id,media_type,media_product_type,caption,permalink,thumbnail_url,media_url,timestamp,like_count,comments_count,is_shared_to_feed",
       limit: String(opts.pageSize ?? 50),
     };
     let page = await this.get<{ data: IgMedia[]; paging?: { next?: string; cursors?: { after?: string } } }>(`${this.o.igUserId}/media`, params);

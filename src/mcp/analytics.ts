@@ -1,3 +1,4 @@
+import { classificationRows, classificationSummary, isOriginalSql, type ReelClass } from "../trials/classification.ts";
 import type pg from "pg";
 import { FOLLOWER_METRIC, NORM_BD, PREFER_LIVE, VALID_OBS, latestValueSql, snapshotJoinSql, valueAtSql } from "../metrics/catalog.ts";
 import { AGE_BUCKETS, recommend } from "../metrics/trials.ts";
@@ -99,9 +100,10 @@ export async function platformOverview(db: Db, o: { platform?: Platform; days?: 
     const baseline = before ?? series.find((s) => new Date(s.observed_at) > start) ?? null;
     const posts = (await db.query(
       `WITH v AS (
-         SELECT p.id, p.is_trial_reel, s.views, s.likes, s.comments, s.shares, s.saves, s.eng, ${latestValueSql("reach")} AS reach
+         SELECT p.id, p.is_trial_reel, (p.reel_class = 'unclassified') AS unclassified, ${isOriginalSql("p")} AS original, s.views, s.likes, s.comments, s.shares, s.saves, s.eng, ${latestValueSql("reach")} AS reach
          FROM publications p ${snapshotJoinSql()} WHERE p.social_account_id = $1 AND p.published_at >= $2 AND p.published_at < $3)
-       SELECT count(*)::int AS posts, count(*) FILTER (WHERE is_trial_reel)::int AS trial_reels, count(*) FILTER (WHERE NOT is_trial_reel)::int AS regular_posts,
+       SELECT count(*)::int AS posts, count(*) FILTER (WHERE is_trial_reel)::int AS trial_reels, count(*) FILTER (WHERE original)::int AS original_posts,
+              count(*) FILTER (WHERE unclassified)::int AS unclassified_reels,
               count(views)::int AS posts_with_views, sum(views)::float8 AS views, sum(reach)::float8 AS reach, sum(likes)::float8 AS likes,
               sum(comments)::float8 AS comments, sum(shares)::float8 AS shares, sum(saves)::float8 AS saves,
               percentile_cont(0.5) WITHIN GROUP (ORDER BY views)::float8 AS median_views,
@@ -162,18 +164,19 @@ const SORTS = {
 } as const;
 export type VideoSort = keyof typeof SORTS;
 
-export async function listVideos(db: Db, o: { platform?: Platform; since?: string; until?: string; trial?: boolean; search?: string; sort?: VideoSort; limit?: number; offset?: number }) {
+export async function listVideos(db: Db, o: { platform?: Platform; since?: string; until?: string; trial?: boolean; classification?: ReelClass; search?: string; sort?: VideoSort; limit?: number; offset?: number }) {
   const limit = clampInt(o.limit, 1, 50, 20), offset = clampInt(o.offset, 0, 100_000, 0);
   const since = parseDate(o.since, "since"), until = parseDate(o.until, "until");
   const order = SORTS[o.sort ?? "published"] ?? SORTS.published;
-  const params = [o.platform ?? null, since, until, o.trial ?? null, o.search?.trim() || null];
+  const params = [o.platform ?? null, since, until, o.trial ?? null, o.search?.trim() || null, o.classification ?? null];
   const where = `a.is_owned AND ($1::text IS NULL OR p.platform::text = $1) AND ($2::timestamptz IS NULL OR p.published_at >= $2)
-    AND ($3::timestamptz IS NULL OR p.published_at < $3) AND ($4::boolean IS NULL OR p.is_trial_reel = $4)
+    AND ($3::timestamptz IS NULL OR p.published_at < $3) AND ($4::boolean IS NULL OR ($4 AND p.is_trial_reel) OR (NOT $4 AND ${isOriginalSql("p")}))
+    AND ($6::text IS NULL OR p.reel_class::text = $6)
     AND ($5::text IS NULL OR p.caption ILIKE '%' || $5 || '%' OR p.title ILIKE '%' || $5 || '%' OR p.platform_media_id = $5)`;
   const total = (await db.query(`SELECT count(*)::int AS n FROM publications p JOIN social_accounts a ON a.id = p.social_account_id WHERE ${where}`, params)).rows[0].n as number;
   const rows = (await db.query(
     `WITH v AS (
-       SELECT p.id, p.platform::text AS platform, p.media_kind::text AS media_kind, p.is_trial_reel, p.profile_grid_visible, p.title, left(p.caption, 200) AS caption,
+       SELECT p.id, p.platform::text AS platform, p.media_kind::text AS media_kind, p.is_trial_reel, p.reel_class::text AS classification, p.title, left(p.caption, 200) AS caption,
               p.permalink, p.published_at, p.duration_ms, s.views, s.likes, s.comments, s.shares, s.saves, s.eng AS engagements, s.at AS observed_at, s.source, s.quality,
               ${latestValueSql("reach")} AS reach, ${latestValueSql("avgWatchMs")} AS avg_watch_ms, ${latestValueSql("skipRate")} AS skip_rate_pct,
               (extract(epoch FROM s.at - p.published_at) / 3600)::float8 AS age_hours_at_observation,
@@ -182,7 +185,7 @@ export async function listVideos(db: Db, o: { platform?: Platform; since?: strin
      SELECT * FROM v ORDER BY ${order}, id LIMIT ${limit} OFFSET ${offset}`, params)).rows;
   return {
     total, offset, returned: rows.length,
-    note: "Values are lifetime-to-date at observed_at. Compare posts at similar age_hours_at_observation. Ratios use numbers from the same collection run. null = the platform doesn't provide it.",
+    note: "classification (Instagram Reels only): original | trial | graduated_trial | unclassified, set by Hakim or by the Command Center when it published the Reel; Instagram's API has no Trial Reel field, so unclassified means unknown. Values are lifetime-to-date at observed_at. Compare posts at similar age_hours_at_observation. Ratios use numbers from the same collection run. null = the platform doesn't provide it.",
     videos: rows.map((r) => ({
       ...r, published_at: iso(r.published_at), observed_at: iso(r.observed_at), age_hours_at_observation: round(r.age_hours_at_observation, 1),
       engagement_rate_pct: round(r.engagement_rate, 2), shares_per_1k: round(r.shares_per_1k, 2), saves_per_1k: round(r.saves_per_1k, 2),
@@ -194,7 +197,10 @@ export async function listVideos(db: Db, o: { platform?: Platform; since?: strin
 // ---------------------------------------------------------------- get_video_performance
 
 /** Peers: same platform and Trial/regular type, whose views were observed at a similar post age (±30%). */
-async function peerStats(db: Db, p: { id: string; platform: Platform; is_trial_reel: boolean }, views: number, ageH: number) {
+async function peerStats(db: Db, p: { id: string; platform: Platform; media_kind: string; is_trial_reel: boolean; reel_class: string | null }, views: number, ageH: number) {
+  // Instagram Reels: classified Reels are compared only with classified Reels of the same kind (Trial vs original);
+  // an unclassified Reel is compared with every Reel. Other posts: same platform, never Trial Reels.
+  const group = p.reel_class === "unclassified" ? "any" : p.is_trial_reel ? "trial" : "original";
   const ageFrom = ageH * 0.7, ageTo = ageH * 1.3 + 1;
   const r = (await db.query(
     `WITH lv AS (
@@ -205,7 +211,8 @@ async function peerStats(db: Db, p: { id: string; platform: Platform; is_trial_r
             AND o.interval_start IS NULL AND o.breakdown = '{}'::jsonb AND ${VALID_OBS}
             AND extract(epoch FROM o.observed_at - p.published_at) / 3600 BETWEEN $3 AND $4
           ORDER BY o.observed_at DESC LIMIT 1) vr ON true
-       WHERE p.platform = $1::platform AND p.is_trial_reel = $2 AND p.id <> $5),
+       WHERE p.platform = $1::platform AND p.id <> $5
+         AND CASE $2::text WHEN 'any' THEN p.media_kind = 'reel' WHEN 'trial' THEN p.is_trial_reel ELSE ${isOriginalSql("p")} END),
      peers AS (
        SELECT lv.views,
          coalesce(${valueAtSql("interactions", "lv.id", "lv.platform", "lv.at", "lv.source")},
@@ -218,9 +225,9 @@ async function peerStats(db: Db, p: { id: string; platform: Platform; is_trial_r
        percentile_cont(0.5) WITHIN GROUP (ORDER BY shares / views * 1000)::float8 AS median_shares_per_1k,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY saves / views * 1000)::float8 AS median_saves_per_1k,
        (count(*) FILTER (WHERE views < $6)::float8 / nullif(count(*), 0) * 100) AS views_percentile
-     FROM peers`, [p.platform, p.is_trial_reel, ageFrom, ageTo, p.id, views])).rows[0];
+     FROM peers`, [p.platform, group, ageFrom, ageTo, p.id, views])).rows[0];
   return {
-    compared_with: `${r.peers} other ${p.is_trial_reel ? "Trial Reels" : "regular posts"} on ${p.platform} observed at ${round(ageFrom, 0)}–${round(ageTo, 0)} hours old`,
+    compared_with: `${r.peers} other ${group === "any" ? "Reels (any classification, since this one is unclassified)" : group === "trial" ? "Trial Reels" : "original posts"} on ${p.platform} observed at ${round(ageFrom, 0)}–${round(ageTo, 0)} hours old`,
     peers: r.peers, median_views: round(r.median_views, 0), median_engagement_rate_pct: round(r.median_engagement_rate_pct, 2),
     median_shares_per_1k: round(r.median_shares_per_1k, 2), median_saves_per_1k: round(r.median_saves_per_1k, 2),
     views_percentile: round(r.views_percentile, 0),
@@ -238,6 +245,7 @@ export async function videoPerformance(db: Db, idOrMediaId: string) {
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key);
   const p = (await db.query(
     `SELECT p.id, p.platform::text AS platform, p.platform_media_id, p.media_kind::text AS media_kind, p.is_trial_reel, p.profile_grid_visible, p.title, p.caption,
+            p.reel_class::text AS reel_class, p.reel_class_source, p.reel_class_locked, p.shared_to_feed,
             p.permalink, p.published_at, p.duration_ms, p.master_content_id, mc.master_code AS content_code, a.handle,
             s.views, s.likes, s.comments, s.shares, s.saves, s.eng, s.at, s.source, s.quality
      FROM publications p JOIN social_accounts a ON a.id = p.social_account_id LEFT JOIN master_contents mc ON mc.id = p.master_content_id ${snapshotJoinSql()}
@@ -262,7 +270,7 @@ export async function videoPerformance(db: Db, idOrMediaId: string) {
        FROM trial_variations v JOIN trial_experiments e ON e.id = v.experiment_id
        WHERE v.publication_id = $1 OR ($2::uuid IS NOT NULL AND e.master_content_id = $2) ORDER BY 1, 2`, [p.id, p.master_content_id]);
   const related = p.master_content_id ? await db.query(
-      `SELECT id, platform::text AS platform, is_trial_reel, left(coalesce(title, caption), 120) AS title, published_at FROM publications
+      `SELECT id, platform::text AS platform, is_trial_reel, reel_class::text AS classification, left(coalesce(title, caption), 120) AS title, published_at FROM publications
        WHERE master_content_id = $1 AND id <> $2 ORDER BY published_at`, [p.master_content_id, p.id]) : { rows: [] as any[] };
   const ageH = p.at && p.published_at ? (new Date(p.at).getTime() - new Date(p.published_at).getTime()) / 3_600_000 : null;
   const byDay = new Map<string, Record<string, number | boolean | string>>();
@@ -274,7 +282,10 @@ export async function videoPerformance(db: Db, idOrMediaId: string) {
   }
   return {
     id: p.id, platform: p.platform, handle: p.handle, platform_media_id: p.platform_media_id, media_kind: p.media_kind,
-    is_trial_reel: p.is_trial_reel, on_profile_grid: p.profile_grid_visible, title: p.title, caption: p.caption ? String(p.caption).slice(0, 2200) : null,
+    is_trial_reel: p.is_trial_reel,
+    classification: p.reel_class ? { value: p.reel_class, source: p.reel_class_source, locked: p.reel_class_locked,
+      shared_to_feed: p.shared_to_feed, note: "Set by Hakim or by the Command Center when it published the Reel. Instagram's API has no Trial Reel field; shared_to_feed only says whether the Reel also shows in the Feed." } : null,
+    title: p.title, caption: p.caption ? String(p.caption).slice(0, 2200) : null,
     permalink: p.permalink, published_at: iso(p.published_at), duration_s: p.duration_ms == null ? null : round(p.duration_ms / 1000, 1), content_code: p.content_code,
     snapshot: p.at ? {
       note: "One collection run: these numbers were all reported together, so the ratios are consistent.",
@@ -422,7 +433,9 @@ export async function trialReelResults(db: Db, o: { since?: string; limit?: numb
   const cls = (await db.query(
     `SELECT count(*) FILTER (WHERE p.is_trial_reel)::int AS trial_reels, min(p.published_at) FILTER (WHERE p.is_trial_reel) AS first_trial,
             max(p.published_at) FILTER (WHERE p.is_trial_reel) AS last_trial, count(*) FILTER (WHERE p.media_kind = 'reel')::int AS reels,
-            count(*) FILTER (WHERE p.media_kind = 'reel' AND p.profile_grid_visible)::int AS reels_on_grid
+            count(*) FILTER (WHERE p.reel_class = 'original')::int AS original_reels,
+            count(*) FILTER (WHERE p.reel_class = 'graduated_trial')::int AS graduated_trial_reels,
+            count(*) FILTER (WHERE p.reel_class = 'unclassified')::int AS unclassified_reels
      FROM publications p JOIN social_accounts a ON a.id = p.social_account_id WHERE a.is_owned AND p.platform = 'instagram'`)).rows[0];
   const all = (await db.query(
     `SELECT p.id, left(p.caption, 160) AS caption, p.permalink, p.published_at, p.duration_ms, s.views, s.shares, s.saves, s.eng, s.at,
@@ -472,7 +485,7 @@ export async function trialReelResults(db: Db, o: { since?: string; limit?: numb
   }
   return {
     classification: {
-      note: "Trial Reels are Instagram Reels shown to non-followers first and kept off the profile grid. Hakim confirmed the grid-hidden Reels in the imported history are Trial Reels. Graduating a trial to the grid is always a manual decision.",
+      note: "Trial Reels are Instagram Reels shown to non-followers first. Instagram's API has no Trial Reel field, so only Reels Hakim classified (or the Command Center published as trials) count; trial_reels includes graduated ones. Unclassified Reels are left out of every trial number here. On Dec 17 2026 the earlier blanket label (\"hidden from the profile grid = Trial Reel\", 1,425 Reels) was withdrawn.",
       ...cls, first_trial: iso(cls.first_trial), last_trial: iso(cls.last_trial),
     },
     how_to_read: "index_vs_similar_age = views ÷ median views of all Trial Reels observed at a similar age (buckets: under 2 days, 2–7 days, 7–30 days, 30+ days). 1.0 is typical; 2.0 is twice the typical trial. best/worst only rank trials at least 48 hours old.",
@@ -536,5 +549,28 @@ export async function competitorsOverview(db: Db, o: { days?: number; limit?: nu
       competitor: p.competitor, platform: p.platform, kind: p.kind, caption: p.caption, permalink: p.permalink, published_at: iso(p.publishedAt),
       views: p.views, likes: p.likes, comments: p.comments, observed_at: iso(p.observedAt), age_hours: round(p.ageH, 1),
     })),
+  };
+}
+
+// ---------------------------------------------------------------- get_reel_classification
+
+export async function reelClassification(db: Db, o: { classification?: ReelClass; limit?: number }) {
+  const sum = await classificationSummary(db);
+  const limit = clampInt(o.limit, 1, 50, 20);
+  const list = o.classification ? await classificationRows(db, { cls: o.classification, perPage: limit }) : null;
+  return {
+    method: "Instagram's API exposes no Trial Reel field (checked Dec 17 2026: trial_params can't be read back). A Reel is original, trial or graduated_trial only when Hakim classified it on the Command Center, or when the Command Center published it itself. Everything else is unclassified and is left out of trial and original benchmarks. shared_to_feed is Instagram's is_shared_to_feed (the Reel also shows in the Feed); it is evidence, not a classification. legacy_trial_labels counts the Reels that carried the withdrawn Dec 15 blanket label.",
+    totals: {
+      reels: sum.reels, original: sum.original, trial: sum.trial, graduated_trial: sum.graduated, unclassified: sum.unclassified,
+      locked: sum.locked, classified_by_hakim: sum.by_owner, published_by_command_center: sum.by_publish_job,
+      shared_to_feed: sum.shared_to_feed, not_shared_to_feed: sum.not_shared_to_feed, shared_to_feed_unknown: sum.shared_unknown,
+      legacy_trial_labels: sum.legacy_trial_labels, trials_now_shared_to_feed: sum.flagged,
+    },
+    recent_changes: sum.recent_changes.map((c: any) => ({ at: iso(c.at), source: c.source, changed: c.changed, note: c.note })),
+    reels: list ? list.rows.map((r) => ({
+      id: r.id, published_at: iso(r.publishedAt), permalink: r.permalink, caption: r.caption?.slice(0, 160) ?? null,
+      classification: r.cls, source: r.source, locked: r.locked, shared_to_feed: r.sharedToFeed, views: r.views, observed_at: iso(r.observedAt),
+    })) : undefined,
+    listed_of: list ? list.total : undefined,
   };
 }

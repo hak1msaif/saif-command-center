@@ -48,7 +48,7 @@ export default async function AllPlatforms({ searchParams }: { searchParams: SP 
           <Card>
             <CardHeader title="Platform comparison over time" subtitle="By publish week" />
             <SwitchableChart options={[
-              { key: "p", label: "Posts per week", chart: { label: "Posts per week by platform", legend: true, series: rows.map(({ a, w }) => ({ name: PLATFORM_LABEL[a.platform], type: "bar" as const, stack: "s", color: COLOR[a.platform], data: weeks.map((wk) => { const f = w.find((x) => x.wk === wk); return [wk, f ? f.regular + f.trial : 0] as [number, number]; }) })) } },
+              { key: "p", label: "Posts per week", chart: { label: "Posts per week by platform", legend: true, series: rows.map(({ a, w }) => ({ name: PLATFORM_LABEL[a.platform], type: "bar" as const, stack: "s", color: COLOR[a.platform], data: weeks.map((wk) => { const f = w.find((x) => x.wk === wk); return [wk, f ? f.regular + f.trial + f.unclassified : 0] as [number, number]; }) })) } },
               { key: "m", label: "Median views per post", chart: { label: "Median views by platform", legend: true, series: rows.map(({ a, w }) => ({ name: PLATFORM_LABEL[a.platform], color: COLOR[a.platform], symbols: true, data: w.map((x) => [x.wk, x.medianViews] as [number, number | null]) })) } },
               { key: "e", label: "Engagement rate", chart: { label: "Engagement rate by platform", unit: "pct", legend: true, series: rows.map(({ a, w }) => ({ name: PLATFORM_LABEL[a.platform], color: COLOR[a.platform], symbols: true, data: w.map((x) => [x.wk, x.engRate] as [number, number | null]) })) } },
             ]} />

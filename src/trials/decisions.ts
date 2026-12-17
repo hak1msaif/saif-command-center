@@ -2,6 +2,7 @@ import type pg from "pg";
 import { snapshotJoinSql } from "../metrics/catalog.ts";
 import { recommend } from "../metrics/trials.ts";
 import { canonicalSha } from "../agents/hash.ts";
+import { classificationRows, setReelClassification } from "./classification.ts";
 
 /**
  * The owner's Trial Reel decisions:
@@ -75,36 +76,18 @@ export async function decideExperiment(db: Db, user: { id: string; role: string 
   return winner ? `${ev.code}: ${winner.code} is the winner. Share it with your followers in Instagram when you're ready.` : `${ev.code}: decided with no winner.`;
 }
 
-/** Instagram Reels the live API returned that haven't been classified as Trial Reels or regular posts. */
+/** Instagram Reels nobody has classified as original or Trial Reel yet (Instagram's API has no Trial Reel field). */
 export async function unclassifiedReels(db: Db | pg.Pool, limit = 60) {
-  const total = (await db.query(
-    `SELECT count(*)::int AS n FROM publications p JOIN social_accounts a ON a.id = p.social_account_id
-     WHERE a.is_owned AND p.platform = 'instagram' AND p.media_kind = 'reel' AND NOT p.is_trial_reel AND p.profile_grid_visible IS NULL
-       AND p.deleted_on_platform_at IS NULL`)).rows[0].n as number;
-  const rows = (await db.query(
-    `SELECT p.id, left(p.caption, 200) AS caption, p.permalink, p.thumbnail_url AS "thumbnailUrl", p.published_at AS "publishedAt", s.views, s.at AS "observedAt"
-     FROM publications p JOIN social_accounts a ON a.id = p.social_account_id ${snapshotJoinSql()}
-     WHERE a.is_owned AND p.platform = 'instagram' AND p.media_kind = 'reel' AND NOT p.is_trial_reel AND p.profile_grid_visible IS NULL
-       AND p.deleted_on_platform_at IS NULL
-     ORDER BY p.published_at DESC LIMIT $1`, [limit])).rows as Array<{ id: string; caption: string | null; permalink: string | null; thumbnailUrl: string | null; publishedAt: Date; views: number | null; observedAt: Date | null }>;
-  return { total, rows };
+  const { total, rows } = await classificationRows(db, { cls: "unclassified", perPage: limit });
+  return { total, rows: rows.map((r) => ({ id: r.id, caption: r.caption, permalink: r.permalink, thumbnailUrl: r.thumbnailUrl, publishedAt: r.publishedAt, views: r.views, observedAt: r.observedAt })) };
 }
 
 /**
- * Owner records which new Reels are Trial Reels (hidden from the grid until shared to followers) and which are regular
- * posts. Only unclassified Reels change; a Reel already classified keeps its classification.
+ * Owner records which unclassified Reels are Trial Reels and which are original posts. Only unclassified Reels
+ * change here; corrections of classified Reels go through setReelClassification on the classification screen.
  */
 export async function classifyReels(db: Db, user: { id: string; role: string }, ids: string[], as: "trial" | "regular") {
-  if (user.role !== "owner") throw fail("Only the owner can classify Reels");
-  const clean = [...new Set(ids.filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 200);
-  if (!clean.length) throw fail("Select at least one Reel");
-  const r = await db.query(
-    `UPDATE publications p SET is_trial_reel = $2, profile_grid_visible = $3
-     FROM social_accounts a WHERE a.id = p.social_account_id AND a.is_owned AND p.id = ANY($1::uuid[])
-       AND p.platform = 'instagram' AND p.media_kind = 'reel' AND NOT p.is_trial_reel AND p.profile_grid_visible IS NULL
-     RETURNING p.id`, [clean, as === "trial", as !== "trial"]);
-  if (!r.rowCount) throw fail("Those Reels were already classified");
-  await db.query("INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id, detail) VALUES ($1, 'reels_classified', 'publication', NULL, $2)",
-    [user.id, JSON.stringify({ as, count: r.rowCount, ids: r.rows.map((x) => x.id) })]);
-  return r.rowCount as number;
+  const r = await setReelClassification(db, user, ids.slice(0, 200), { to: as === "trial" ? "trial" : "original", onlyUnclassified: true });
+  if (!r.changed) throw fail("Those Reels were already classified");
+  return r.changed;
 }

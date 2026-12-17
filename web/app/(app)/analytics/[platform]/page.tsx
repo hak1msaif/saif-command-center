@@ -84,7 +84,7 @@ export default async function PlatformPage({ params, searchParams }: { params: P
   let extra: React.ReactNode = null;
   let charts: Array<{ key: string; label: string; note?: string; chart: Parameters<typeof SwitchableChart>[0]["options"][number]["chart"] }> = [
     { key: "wv", label: "Views by publish week", note: "Each post's latest lifetime views, grouped by publish week. Recent weeks are still accumulating.", chart: { label: "Views by publish week", series: [{ name: "Views", type: "bar", data: weekly.map((w) => [w.wk, w.views]) }], zoom: weekly.length > 26 } },
-    { key: "wp", label: "Posts per week", chart: { label: "Posts per week", legend: true, series: [{ name: "Regular", type: "bar", stack: "p", data: weekly.map((w) => [w.wk, w.regular]), color: "#60a5fa" }, ...(platform === "instagram" ? [{ name: "Trial Reels", type: "bar" as const, stack: "p", data: weekly.map((w) => [w.wk, w.trial] as [number, number]), color: "#dc2626" }] : [])], zoom: weekly.length > 26 } },
+    { key: "wp", label: "Posts per week", chart: { label: "Posts per week", legend: true, series: [{ name: "Original", type: "bar", stack: "p", data: weekly.map((w) => [w.wk, w.regular]), color: "#60a5fa" }, ...(platform === "instagram" ? [{ name: "Trial Reels", type: "bar" as const, stack: "p", data: weekly.map((w) => [w.wk, w.trial] as [number, number]), color: "#dc2626" }, { name: "Unclassified Reels", type: "bar" as const, stack: "p", data: weekly.map((w) => [w.wk, w.unclassified] as [number, number]), color: "#6b7280" }] : [])], zoom: weekly.length > 26 } },
     { key: "we", label: "Engagement rate", chart: { label: "Engagement rate by publish week", unit: "pct", series: [{ name: "Engagement rate", data: weekly.map((w) => [w.wk, w.engRate]), symbols: true, color: "#f59e0b" }], zoom: weekly.length > 26 } },
   ];
 
@@ -168,7 +168,7 @@ export default async function PlatformPage({ params, searchParams }: { params: P
           source={acct.followers ? `${platform === "youtube" ? "Rounded by YouTube · " : ""}observed ${fmtDate(acct.followers.observedAt, true)}` : "Not observed yet"}
           spark={acct.followerHistory.length >= 2 ? acct.followerHistory.map((h) => [new Date(h.observedAt).getTime(), h.value]) : undefined} />
         <KpiCard label={platform === "instagram" ? "Posts published" : "Videos published"} value={fmtInt(cur.posts)} current={cur.posts} previous={prev?.posts} compare={cmp}
-          source={platform === "instagram" ? `${fmtInt(cur.regular)} regular · ${fmtInt(cur.trials)} Trial Reels · ${fmtInt(acct.posts)} all-time` : `${fmtInt(acct.posts)} all-time`} />
+          source={platform === "instagram" ? `${fmtInt(cur.regular)} original · ${fmtInt(cur.trials)} Trial Reels · ${fmtInt(cur.unclassified)} unclassified · ${fmtInt(acct.posts)} all-time` : `${fmtInt(acct.posts)} all-time`} />
         <KpiCard label="Views on these posts" value={fmtNum(cur.views)} compare={false} source="Lifetime-to-date, posts published in period" />
         <KpiCard label="Median views" value={fmtNum(cur.medianViews)} compare={false} source="Per post" />
         <KpiCard label="Engagement rate" value={fmtPct(cur.engagementRate)} current={cur.engagementRate} previous={prev?.engagementRate} compare={cmp} source="Engagements ÷ views" />
