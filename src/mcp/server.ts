@@ -23,7 +23,7 @@ export function rateLimited(grantId: string, now = Date.now()): boolean {
 }
 
 const SERVER_INSTRUCTIONS = `This is Hakim Saif's SAIF Media Command Center. You can read production content (scripts, briefs, status),
-brand knowledge Hakim approved for AI chats, AI War Room conversations, and analytics for his own Instagram, TikTok and YouTube accounts
+brand knowledge Hakim approved for this chat's role (ChatGPT = Chief Creative Director, Claude = Editorial Director), AI War Room conversations, and analytics for his own Instagram, TikTok and YouTube accounts
 (platform totals, individual video performance, audience, follower growth, Trial Reel results, breakouts, production targets and tracked competitors). You cannot publish, approve, or change
 anything directly: propose_* tools create drafts that wait for Hakim's approval in the War Room. Don't invent facts about Hakim; use brand
 knowledge. Analytics rules: quote numbers with the date they were observed; a null means the platform doesn't provide that number (never
@@ -73,11 +73,11 @@ export function buildMcpServer(db: pg.Pool | pg.Client, who: McpPrincipal): McpS
   }, run("get_content", "saif:read", (a) => T.getContent(db, a.code)));
 
   server.registerTool("get_brand_knowledge", {
-    title: "Brand knowledge approved for AI chats",
-    description: "Brand facts, voice, positioning and restrictions that Hakim approved for AI chats. Anything not here is not approved: don't invent personal facts.",
+    title: "Brand knowledge approved for this chat",
+    description: "Brand facts, voice, positioning and restrictions Hakim approved for this chat's role (ChatGPT = Chief Creative Director, Claude = Editorial Director). Anything not here is not approved: don't invent personal facts.",
     inputSchema: z.object({}),
     annotations: read,
-  }, run("get_brand_knowledge", "saif:read", () => T.brandKnowledge(db)));
+  }, run("get_brand_knowledge", "saif:read", () => T.brandKnowledge(db, who.app)));
 
   server.registerTool("list_war_room_conversations", {
     title: "List War Room conversations",

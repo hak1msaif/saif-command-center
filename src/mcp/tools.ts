@@ -46,12 +46,27 @@ export async function getContent(db: Db, code: string) {
   };
 }
 
-/** Only entries the owner explicitly ticked for "AI chats". "All agents" does not include chats. */
-export async function brandKnowledge(db: Db) {
-  return (await db.query(
+/**
+ * Which director a connected chat speaks for (Hakim's decision, 2026-12-17): his ChatGPT chat is the Chief Creative
+ * Director, his Claude chat the Editorial Director. A chat reads exactly what the owner approved for that role, plus
+ * anything ticked for "Your AI chats". The app is known from the registered redirect host (chatgpt.com / claude.ai),
+ * not from the name the client gave itself. Any other client (e.g. Claude Code on a computer) gets only the chat ticks.
+ */
+export const CHAT_ROLE: Record<string, string> = { ChatGPT: "creative_director", Claude: "editorial_director" };
+
+export async function brandKnowledge(db: Db, app = "") {
+  const role = CHAT_ROLE[app] ?? null;
+  const rows = (await db.query(
     `SELECT entry_key AS key, version, category, title, body, source_doc AS source FROM brand_memory_entries
      WHERE is_current AND status = 'approved' AND visibility = 'restricted_roles' AND $1 = ANY (allowed_agent_slugs)
-     ORDER BY category, entry_key`, [BRAND_READER])).rows.map((k) => ({ ...k, body: undefined, text: clip(k.body, 20_000) }));
+     UNION
+     SELECT k.entry_key, k.version, k.category, k.title, k.body, k.source_doc FROM agent_brand_knowledge($2) k WHERE $2 IS NOT NULL
+     ORDER BY category, key`, [BRAND_READER, role])).rows;
+  return {
+    reading_as: role ? `${app} chat, with the brand access approved for the ${role.replace("_", " ")}` : "AI chat (only entries ticked for AI chats)",
+    count: rows.length,
+    entries: rows.map((k) => ({ ...k, body: undefined, text: clip(k.body, 20_000) })),
+  };
 }
 
 export async function listThreads(db: Db, limit = 20) {
