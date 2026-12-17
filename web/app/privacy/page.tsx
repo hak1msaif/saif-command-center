@@ -69,7 +69,7 @@ export default function PrivacyPage() {
       <p>Only with the services the app needs to work: DigitalOcean (hosting and storage), the AI providers named above, and the social platforms themselves when the owner approves a post. Data may also be disclosed if the law requires it.</p>
 
       <h2 id="deletion">7. How long data is kept, and how to delete it</h2>
-      <p>Platform data is kept while the account stays connected, so the owner can compare performance over time. Production files are kept as long as they are needed to make and archive the video.</p>
+      <p>Platform data is kept while the account stays connected, so the owner can compare performance over time. Raw footage is deleted 90 days after its video is first published; finished edits are kept as the archive of the video.</p>
       <p>To remove the app&apos;s access to an account:</p>
       <ul>
         <li>TikTok: in the TikTok app, Settings and privacy, Security and permissions, Apps and services permissions, then remove SAIF Command Center.</li>
