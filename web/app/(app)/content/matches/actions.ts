@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "../../../../lib/db";
 import { requireUser } from "../../../../lib/session";
-import { decideCandidate, unlinkPublication } from "../../../../../src/matching/candidates";
+import { confirmHighConfidence, decideCandidate, unlinkPublication } from "../../../../../src/matching/candidates";
 
 const back = (form: FormData) => {
   const b = String(form.get("back") ?? "");
@@ -46,6 +46,21 @@ export async function unlinkMatchAction(form: FormData): Promise<void> {
     redirect(withMsg(back(form), "error", m));
   } finally {
     client.release();
+  }
+  revalidatePath("/content/matches");
+  redirect(withMsg(back(form), "decided", msg));
+}
+
+/** Owner links every pending high-confidence cross-post in one go (each pair still checked and audited on its own). */
+export async function confirmHighAction(form: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  let msg = "";
+  try {
+    const r = await confirmHighConfidence(db(), user);
+    msg = `Linked ${r.confirmed} high-confidence pair${r.confirmed === 1 ? "" : "s"}${r.skipped ? `; ${r.skipped} skipped (already linked or two different masters)` : ""}`;
+  } catch (e) {
+    const m = (e as { code?: string; message: string }).code === "P0001" ? (e as Error).message : "Couldn't save that";
+    redirect(withMsg(back(form), "error", m));
   }
   revalidatePath("/content/matches");
   redirect(withMsg(back(form), "decided", msg));

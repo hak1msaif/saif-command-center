@@ -66,8 +66,9 @@ export async function generateCandidates(db: Db, opts: { windowDays?: number } =
         captionA: ca, captionB: cb, durA: a.dur, durB: b.dur, hashA: a.hash, hashB: b.hash,
       });
       if (s.score < MIN_SCORE) continue;
-      // Timing alone is never a match; captions alone only when nearly identical (and not a template).
-      if (s.signals.independent.length === 0 && (s.signals.caption ?? 0) < 0.8) continue;
+      // Timing or captions alone are never a match: a thumbnail or duration has to agree too. (Caption-only pairs were
+      // mostly reworded calls to action on different videos.)
+      if (s.signals.independent.length === 0) continue;
       found.push({ a: a.id, b: b.id, relation, s });
     }
   }
@@ -189,6 +190,35 @@ export async function decideCandidate(db: pg.PoolClient | pg.Client, user: { id:
   }
 }
 
+/**
+ * Owner confirms every pending high-confidence cross-post at once (caption, timing and a thumbnail or length all agree).
+ * Each pair goes through decideCandidate on its own, so the same checks and audit rows apply and one refusal (say, two
+ * different masters) only skips that pair. Variants and lower confidence always stay one by one.
+ */
+export async function confirmHighConfidence(pool: pg.Pool, user: { id: string; role: string }, limit = 500) {
+  if (user.role !== "owner") throw fail("Only the owner can review matches");
+  const ids = (await pool.query(
+    `SELECT id::text FROM creative_match_candidates WHERE status = 'pending' AND confidence = 'high' AND relation = 'cross_post'
+      ORDER BY score DESC, id LIMIT $1`, [limit])).rows.map((r) => r.id as string);
+  let confirmed = 0, skipped = 0;
+  const reasons: string[] = [];
+  for (const id of ids) {
+    const c = await pool.connect();
+    try {
+      const st = (await c.query("SELECT status FROM creative_match_candidates WHERE id = $1", [id])).rows[0]?.status;
+      if (st !== "pending") { skipped++; continue; }   // superseded by an earlier confirm in this run
+      await decideCandidate(c, user, id, "confirm");
+      confirmed++;
+    } catch (e) {
+      skipped++;
+      if (reasons.length < 5) reasons.push(`${id}: ${(e as Error).message}`);
+    } finally {
+      c.release();
+    }
+  }
+  return { considered: ids.length, confirmed, skipped, reasons };
+}
+
 /** Takes one publication out of a master the owner matched it to. Production masters (made by the pipeline) are refused. */
 export async function unlinkPublication(db: pg.PoolClient | pg.Client, user: { id: string; role: string }, publicationId: string) {
   if (user.role !== "owner") throw fail("Only the owner can unlink matches");
@@ -243,6 +273,7 @@ export async function matchingSummary(db: Db) {
   const c = (await db.query(
     `SELECT count(*) FILTER (WHERE status = 'pending')::int AS pending,
             count(*) FILTER (WHERE status = 'pending' AND confidence = 'high')::int AS pending_high,
+            count(*) FILTER (WHERE status = 'pending' AND confidence = 'high' AND relation = 'cross_post')::int AS pending_high_cross,
             count(*) FILTER (WHERE status = 'pending' AND confidence = 'medium')::int AS pending_medium,
             count(*) FILTER (WHERE status = 'pending' AND confidence = 'low')::int AS pending_low,
             count(*) FILTER (WHERE status = 'confirmed')::int AS confirmed,
