@@ -5,33 +5,24 @@ import { AGE_BUCKETS } from "../../../src/metrics/trials";
 import { productionProgress as progressOf } from "../../../src/metrics/targets";
 import { breakoutRadar as radarOf } from "../../../src/metrics/breakouts";
 import { experimentEvidence as evidenceOf, unclassifiedReels as unclassifiedOf } from "../../../src/trials/decisions";
+import { classificationSummary, isOriginalSql } from "../../../src/trials/classification";
 export type { RadarRow } from "../../../src/metrics/breakouts";
 export type { Progress, ProductionTargets } from "../../../src/metrics/targets";
 export type { Evidence } from "../../../src/trials/decisions";
 
 export interface TrialClassification {
-  trials: number; firstTrial: Date | null; lastTrial: Date | null; reels: number; reelsOnGrid: number; hiddenNotTrial: number;
-  confirmedAt: Date | null; confirmedBy: string | null; confirmedDetail: Record<string, unknown> | null; reelsAfterConfirmation: number;
+  reels: number; original: number; trial: number; graduated: number; unclassified: number; locked: number; by_owner: number; by_publish_job: number;
+  shared_to_feed: number; not_shared_to_feed: number; shared_unknown: number; legacy_trial_labels: number; flagged: number;
+  firstTrial: Date | null; lastTrial: Date | null;
 }
 
+/** Where every Instagram Reel's classification comes from (migration 0020: only the owner or our own publishing sets it). */
 export async function trialClassification(): Promise<TrialClassification> {
-  const r = (await db().query(
-    `SELECT count(*) FILTER (WHERE p.is_trial_reel)::int AS trials, min(p.published_at) FILTER (WHERE p.is_trial_reel) AS "firstTrial",
-            max(p.published_at) FILTER (WHERE p.is_trial_reel) AS "lastTrial", count(*) FILTER (WHERE p.media_kind = 'reel')::int AS reels,
-            count(*) FILTER (WHERE p.media_kind = 'reel' AND p.profile_grid_visible)::int AS "reelsOnGrid",
-            count(*) FILTER (WHERE p.profile_grid_visible = false AND NOT p.is_trial_reel)::int AS "hiddenNotTrial"
-     FROM publications p JOIN social_accounts a ON a.id = p.social_account_id WHERE a.is_owned AND p.platform = 'instagram'`,
-  )).rows[0];
-  const audit = (await db().query(
-    `SELECT l.created_at, l.detail, coalesce(u.display_name, l.actor_service) AS who FROM audit_log l LEFT JOIN app_users u ON u.id = l.actor_user_id
-     WHERE l.action = 'confirm_hidden_reels_as_trials' ORDER BY l.created_at DESC LIMIT 1`,
-  )).rows[0];
-  // Reels the live API returned that nobody has classified yet (the API has no Trial Reel flag).
-  const after = (await db().query(
-    `SELECT count(*)::int AS n FROM publications p JOIN social_accounts a ON a.id = p.social_account_id
-     WHERE a.is_owned AND p.platform = 'instagram' AND p.media_kind = 'reel' AND NOT p.is_trial_reel AND p.profile_grid_visible IS NULL`,
-  )).rows[0].n as number;
-  return { ...r, confirmedAt: audit?.created_at ?? null, confirmedBy: audit?.who ?? null, confirmedDetail: audit?.detail ?? null, reelsAfterConfirmation: after };
+  const sum = await classificationSummary(db());
+  const span = (await db().query(
+    `SELECT min(p.published_at) AS "firstTrial", max(p.published_at) AS "lastTrial" FROM publications p JOIN social_accounts a ON a.id = p.social_account_id
+     WHERE a.is_owned AND p.is_trial_reel`)).rows[0];
+  return { ...(sum as unknown as TrialClassification), ...span };
 }
 
 export interface TrialRow {
@@ -100,7 +91,7 @@ export async function experiments(): Promise<Experiment[]> {
     )).rows;
     const orig = (await db().query(
       `SELECT p.id, left(p.caption, 160) AS caption, ${latestValueSql("views")} AS views FROM publications p
-       WHERE p.master_content_id = $1 AND NOT p.is_trial_reel ORDER BY p.published_at LIMIT 1`, [e.mcid],
+       WHERE p.master_content_id = $1 AND ${isOriginalSql("p")} ORDER BY p.published_at LIMIT 1`, [e.mcid],
     )).rows[0] ?? null;
     return { ...e, original: orig, variations: vars };
   }));

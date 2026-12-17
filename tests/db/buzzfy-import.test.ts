@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { importBuzzfyInstagram, num } from "../../src/importers/buzzfy.ts";
-import { confirmHiddenReelsAsTrials } from "../../src/importers/trialReels.ts";
 import { freshDb } from "./helpers.ts";
 
 const dir = join(import.meta.dirname, "..", "fixtures", "buzzfy");
@@ -136,21 +135,11 @@ describe("Buzzfy Instagram import", () => {
     expect(batches.every((b) => b.status === "committed" && b.rows_rejected === 0)).toBe(true);
   });
 
-  it("marks owner-confirmed hidden Reels as Trial Reels, only after Trial Reels existed, and audits it", async () => {
-    const r = await confirmHiddenReelsAsTrials(db, { socialAccountId: first.accountId, confirmedBy: "owner, 2026-12-15", note: "test" });
-    expect(r).toEqual({ marked: 2, alreadyMarked: 0, tooEarly: 1 });
-    const rows = await q("SELECT platform_media_id AS id, is_trial_reel FROM publications WHERE media_kind='reel' ORDER BY 1");
-    expect(rows).toEqual([
-      { id: "111", is_trial_reel: false }, // on grid
-      { id: "222", is_trial_reel: true },
-      { id: "444", is_trial_reel: true },
-      { id: "666", is_trial_reel: false }, // 2021, before Trial Reels existed
-    ]);
-    const again = await confirmHiddenReelsAsTrials(db, { socialAccountId: first.accountId, confirmedBy: "owner", note: "re-run" });
-    expect(again.marked).toBe(0);
-    expect(again.alreadyMarked).toBe(2);
-    const [{ n }] = await q("SELECT count(*)::int AS n FROM audit_log WHERE action='confirm_hidden_reels_as_trials'");
-    expect(n).toBe(2);
+  it("keeps the grid flag as raw evidence but never turns it into a Trial Reel label", async () => {
+    const rows = await q("SELECT platform_media_id AS id, profile_grid_visible AS grid, is_trial_reel, reel_class::text AS cls FROM publications WHERE media_kind='reel' ORDER BY 1");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.cls === "unclassified" && r.is_trial_reel === false)).toBe(true);
+    expect(rows.some((r) => r.grid === false)).toBe(true);
   });
 
   it("parses numbers strictly", () => {

@@ -130,7 +130,7 @@ export default async function Overview({ searchParams }: { searchParams: SP }) {
         <h2 id="k-content" className="text-xs font-semibold uppercase tracking-wider text-faint">Content published in period</h2>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           <KpiCard label="Content published" value={fmtInt(cur.posts)} current={cur.posts} previous={prev?.posts} compare={cmp}
-            source={`${fmtInt(cur.regular)} regular · ${fmtInt(cur.trials)} Trial Reels`} />
+            source={`${fmtInt(cur.regular)} original · ${fmtInt(cur.trials)} Trial Reels${cur.unclassified ? ` · ${fmtInt(cur.unclassified)} unclassified Reels` : ""}`} />
           <KpiCard label="Views on these posts" value={fmtNum(cur.views)} compare={false} source={`Lifetime-to-date views of ${fmtInt(cur.withViews)} posts; older periods have had longer to accumulate, so no comparison is shown`} />
           <KpiCard label="Median views per post" value={fmtNum(cur.medianViews)} compare={false} source="Median of the latest observed lifetime views" />
           <KpiCard label="Engagement rate" value={fmtPct(cur.engagementRate)} current={cur.engagementRate} previous={prev?.engagementRate} compare={cmp}
@@ -207,7 +207,8 @@ export default async function Overview({ searchParams }: { searchParams: SP }) {
         <Card className="xl:col-span-5">
           <CardHeader title="Publishing frequency and performance" subtitle="Posts per week (stacked) with median lifetime views per post" />
           <Chart label="Posts per week and median views" legend height={268} rightUnit="count" zoom={weekly.length > 26} series={[
-            { name: "Regular", type: "bar", stack: "p", data: weekly.map((w) => [w.wk, w.regular]), color: "#60a5fa" },
+            { name: "Original", type: "bar", stack: "p", data: weekly.map((w) => [w.wk, w.regular]), color: "#60a5fa" },
+              { name: "Unclassified Reels", type: "bar", stack: "p", data: weekly.map((w) => [w.wk, w.unclassified]), color: "#6b7280" },
             { name: "Trial Reels", type: "bar", stack: "p", data: weekly.map((w) => [w.wk, w.trial]), color: "#dc2626" },
             { name: "Median views", data: weekly.map((w) => [w.wk, w.medianViews]), right: true, color: "#fafafa", symbols: true },
           ]} />

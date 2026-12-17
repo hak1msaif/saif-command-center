@@ -29,8 +29,8 @@ export async function decisionInbox(): Promise<{ agentResults: TaskRow[]; chatDr
        WHERE e.status IN ('running', 'analysing') ORDER BY e.created_at LIMIT 50`),
     db().query(
       `SELECT count(*)::int AS n FROM publications p JOIN social_accounts a ON a.id = p.social_account_id
-       WHERE a.is_owned AND p.platform = 'instagram' AND p.media_kind = 'reel' AND NOT p.is_trial_reel AND p.profile_grid_visible IS NULL
-         AND p.deleted_on_platform_at IS NULL`),
+       WHERE a.is_owned AND p.platform = 'instagram' AND p.media_kind = 'reel' AND p.reel_class = 'unclassified'
+         AND p.deleted_on_platform_at IS NULL AND p.published_at > now() - interval '14 days'`),
     db().query(
       `SELECT count(*) FILTER (WHERE status = 'awaiting_approval')::int AS approve,
               count(*) FILTER (WHERE status IN ('manual_required', 'failed'))::int AS "check" FROM publish_jobs`),

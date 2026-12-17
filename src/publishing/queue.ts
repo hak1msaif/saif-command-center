@@ -398,10 +398,14 @@ async function apply(pool: pg.Pool, jobId: string, attemptNo: number, r: StepRes
         const kind = acct.platform === "instagram" ? "reel" : "video";
         const pub = (await c.query(
           `INSERT INTO publications (master_content_id, social_account_id, platform, platform_media_id, media_kind, media_product_type, is_trial_reel,
-                                     caption, title, permalink, published_at, match_confidence, match_method)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, 'publish_job')
+                                     caption, title, permalink, published_at, match_confidence, match_method, reel_class, reel_class_source, reel_class_set_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, 'publish_job',
+                   CASE WHEN $3::platform = 'instagram' THEN (CASE WHEN $7 THEN 'trial' ELSE 'original' END)::reel_class END,
+                   CASE WHEN $3::platform = 'instagram' THEN 'publish_job' END, now())
            ON CONFLICT (platform, platform_media_id) DO UPDATE SET master_content_id = EXCLUDED.master_content_id, match_method = 'publish_job', match_confidence = 1,
-             permalink = coalesce(publications.permalink, EXCLUDED.permalink)
+             permalink = coalesce(publications.permalink, EXCLUDED.permalink),
+             reel_class = CASE WHEN publications.reel_class_locked OR publications.reel_class_source = 'owner' THEN publications.reel_class ELSE EXCLUDED.reel_class END,
+             reel_class_source = CASE WHEN publications.reel_class_locked OR publications.reel_class_source = 'owner' THEN publications.reel_class_source ELSE EXCLUDED.reel_class_source END
            RETURNING id`,
           [j.master_content_id, j.social_account_id, acct.platform, r.mediaId, kind, acct.platform === "instagram" ? "REELS" : null,
             acct.platform === "instagram" && !!o.trial, j.caption, acct.platform === "youtube" ? o.title ?? null : null, r.permalink, r.publishedAt ?? now])).rows[0];

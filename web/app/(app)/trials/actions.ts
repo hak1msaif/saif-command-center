@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { REEL_CLASSES, REEL_CLASS_LABEL, isOriginalSql, setReelClassification, type ReelClass } from "../../../../src/trials/classification";
 import { redirect } from "next/navigation";
 import { db } from "../../../lib/db";
 import { requireUser } from "../../../lib/session";
@@ -27,7 +28,7 @@ export async function createExperiment(form: FormData): Promise<void> {
     let originalId: string | null = null;
     if (original) {
       const m = original.match(/[0-9a-f-]{36}/);
-      const o = m ? (await client.query("SELECT id FROM publications WHERE id = $1 AND NOT is_trial_reel", [m[0]])).rows[0] : null;
+      const o = m ? (await client.query(`SELECT p.id FROM publications p WHERE p.id = $1 AND ${isOriginalSql("p")}`, [m[0]])).rows[0] : null;
       if (!o) { await client.query("ROLLBACK"); redirect("/trials?error=original_not_found#experiments"); }
       originalId = o.id;
     }
@@ -110,4 +111,21 @@ export async function classifyReelsAction(f: FormData): Promise<void> {
   refresh();
   revalidatePath("/content");
   redirect(withParam(back, "decided", `Marked ${n} Reel${n === 1 ? "" : "s"} as ${as === "trial" ? "Trial Reels" : "regular posts"}.`));
+}
+
+/** Owner classifies, corrects, locks or unlocks Instagram Reels in bulk from the review screen. */
+export async function setReelClassAction(f: FormData): Promise<void> {
+  const user = await requireUser("owner");
+  const back = backOf(f);
+  const to = String(f.get("to") ?? "");
+  const lock = String(f.get("lock") ?? "");
+  const cls = (REEL_CLASSES as readonly string[]).includes(to) ? (to as ReelClass) : undefined;
+  const r = await tx(back, (c) => setReelClassification(c, user, f.getAll("pid").map(String), {
+    to: cls, lock: lock === "lock" ? true : lock === "unlock" ? false : undefined, note: String(f.get("note") ?? ""),
+  }));
+  refresh();
+  revalidatePath("/content");
+  revalidatePath("/trials/classify");
+  const what = cls ? `marked ${REEL_CLASS_LABEL[cls]}` : lock === "lock" ? "locked" : "unlocked";
+  redirect(withParam(back, "decided", `${r.changed} Reel${r.changed === 1 ? "" : "s"} ${what}.${r.skippedLocked ? ` ${r.skippedLocked} skipped because they are locked (unlock first).` : ""}${r.unchanged ? ` ${r.unchanged} already were.` : ""}`));
 }

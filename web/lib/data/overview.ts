@@ -1,4 +1,5 @@
 import "server-only";
+import { isOriginalSql } from "../../../src/trials/classification";
 import { db } from "../db";
 import type { Ctx, Platform } from "../context";
 import { latestValueSql, snapshotJoinSql } from "./metrics";
@@ -8,7 +9,7 @@ const DAY = 86_400_000;
 const VALID = `o.quality <> 'rejected' AND NOT EXISTS (SELECT 1 FROM metric_observations c WHERE c.supersedes_id = o.id)`;
 
 export interface CohortStats {
-  posts: number; trials: number; regular: number; views: number | null; reach: number | null; interactions: number | null; shares: number | null; saves: number | null;
+  posts: number; trials: number; regular: number; unclassified: number; views: number | null; reach: number | null; interactions: number | null; shares: number | null; saves: number | null;
   medianViews: number | null; avgWatchMs: number | null; skipRate: number | null; engagementRate: number | null; follows: number | null; profileVisits: number | null;
   withViews: number;
 }
@@ -21,12 +22,12 @@ export async function cohort(start: Date | null, end: Date, platform: Platform |
   if (platform) { params.push(platform); w += ` AND p.platform = $${params.length}::platform`; }
   const r = (await db().query(
     `WITH v AS (
-       SELECT p.id, p.is_trial_reel, ${latestValueSql("views")} AS views, ${latestValueSql("reach")} AS reach, ${latestValueSql("interactions")} AS inter,
+       SELECT p.id, p.is_trial_reel, ${isOriginalSql("p")} AS original, (p.reel_class = 'unclassified') AS unclassified, ${latestValueSql("views")} AS views, ${latestValueSql("reach")} AS reach, ${latestValueSql("interactions")} AS inter,
               ${latestValueSql("likes")} AS likes, ${latestValueSql("comments")} AS comments, ${latestValueSql("shares")} AS shares, ${latestValueSql("saves")} AS saves,
               ${latestValueSql("avgWatchMs")} AS avgwatch, ${latestValueSql("skipRate")} AS skip, ${latestValueSql("follows")} AS follows, ${latestValueSql("profileVisits")} AS visits,
               s.views AS snap_views, s.eng AS snap_eng
        FROM publications p JOIN social_accounts a ON a.id = p.social_account_id ${snapshotJoinSql()} WHERE ${w})
-     SELECT count(*)::int AS posts, count(*) FILTER (WHERE is_trial_reel)::int AS trials, count(*) FILTER (WHERE NOT is_trial_reel)::int AS regular,
+     SELECT count(*)::int AS posts, count(*) FILTER (WHERE is_trial_reel)::int AS trials, count(*) FILTER (WHERE original)::int AS regular, count(*) FILTER (WHERE unclassified)::int AS unclassified,
             sum(views)::float8 AS views, sum(reach)::float8 AS reach,
             sum(coalesce(inter, likes + coalesce(comments,0) + coalesce(shares,0) + coalesce(saves,0)))::float8 AS interactions,
             sum(shares)::float8 AS shares, sum(saves)::float8 AS saves,
@@ -131,17 +132,17 @@ export async function weeklyPublishing(start: Date | null, end: Date, platform: 
   params.push(process.env.DISPLAY_TIMEZONE || "America/New_York");
   const tz = `$${params.length}`;
   return (await db().query(
-    `WITH v AS (SELECT p.published_at, p.is_trial_reel, p.platform, ${latestValueSql("views")} AS views, ${latestValueSql("reach")} AS reach,
+    `WITH v AS (SELECT p.published_at, p.is_trial_reel, ${isOriginalSql("p")} AS original, (p.reel_class = 'unclassified') AS unclassified, p.platform, ${latestValueSql("views")} AS views, ${latestValueSql("reach")} AS reach,
                   s.views AS snap_views, s.eng AS snap_eng
                 FROM publications p JOIN social_accounts a ON a.id = p.social_account_id ${snapshotJoinSql()} WHERE ${w})
      SELECT extract(epoch FROM (date_trunc('week', published_at AT TIME ZONE ${tz}) AT TIME ZONE ${tz})) * 1000 AS wk,
-            count(*) FILTER (WHERE NOT is_trial_reel)::int AS regular, count(*) FILTER (WHERE is_trial_reel)::int AS trial,
+            count(*) FILTER (WHERE original)::int AS regular, count(*) FILTER (WHERE is_trial_reel)::int AS trial, count(*) FILTER (WHERE unclassified)::int AS unclassified,
             sum(views)::float8 AS views, sum(reach)::float8 AS reach, percentile_cont(0.5) WITHIN GROUP (ORDER BY views)::float8 AS "medianViews",
             CASE WHEN sum(snap_views) FILTER (WHERE snap_eng IS NOT NULL) > 0 THEN (sum(snap_eng) FILTER (WHERE snap_views IS NOT NULL) / sum(snap_views) FILTER (WHERE snap_eng IS NOT NULL) * 100)::float8 END AS "engRate",
             count(views)::int AS n
      FROM v GROUP BY 1 ORDER BY 1`,
     params,
-  )).rows.map((r) => ({ ...r, wk: Number(r.wk) })) as Array<{ wk: number; regular: number; trial: number; views: number | null; reach: number | null; medianViews: number | null; engRate: number | null; n: number }>;
+  )).rows.map((r) => ({ ...r, wk: Number(r.wk) })) as Array<{ wk: number; regular: number; trial: number; unclassified: number; views: number | null; reach: number | null; medianViews: number | null; engRate: number | null; n: number }>;
 }
 
 /** Instagram account-level daily totals (one row per UTC day per metric) as collected by the live sync. */

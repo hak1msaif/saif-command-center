@@ -144,11 +144,11 @@ export default async function DecisionsPage({ searchParams }: { searchParams: SP
       <Card>
         <div id="reels" />
         <CardHeader title={<span className="flex items-center gap-2"><Tags className="size-4" /> New Reels to classify</span>}
-          subtitle="Instagram's API can't tell a Trial Reel from a regular Reel, so new ones wait for you to say which is which." />
-        {inbox.reelsToClassify === 0 ? <p className="mt-2 text-sm text-muted">Every Reel is classified.</p> : (
+          subtitle="Instagram's API can't tell a Trial Reel from an original, so Reels from the last 14 days wait for you to say which is which. Older history is on the review screen." />
+        {inbox.reelsToClassify === 0 ? <p className="mt-2 text-sm text-muted">Every Reel from the last 14 days is classified.</p> : (
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm">{inbox.reelsToClassify} Reel{inbox.reelsToClassify === 1 ? "" : "s"} waiting</p>
-            <Link href="/trials#classify" className={buttonCls("secondary")}>Classify in Trial Lab</Link>
+            <Link href="/trials/classify" className={buttonCls("secondary")}>Open the review screen</Link>
           </div>
         )}
       </Card>

@@ -1,0 +1,26 @@
+# Data integrity report (correction directive). Manual only, read-only: prints the before/after reconciliation of the
+# Instagram Reel reclassification. "Before" is recomputed inside a transaction that is rolled back, so nothing changes.
+name: Data integrity report
+on:
+  workflow_dispatch:
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Report
+        run: |
+          set -o pipefail
+          ssh prod "cd /opt/saif && docker compose exec -T worker npx tsx scripts/reclassification-report.ts" | tee report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"

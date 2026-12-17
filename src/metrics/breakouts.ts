@@ -42,7 +42,7 @@ export async function breakoutRadar(db: Db, o: { windowH?: number; now?: Date } 
   const now = o.now ?? new Date();
   const rows = (await db.query(
     `WITH c AS (
-       SELECT p.id, p.platform, p.media_kind, p.is_trial_reel, p.profile_grid_visible AS grid, p.duration_ms, p.published_at,
+       SELECT p.id, p.platform, p.media_kind, p.is_trial_reel, p.reel_class::text AS cls, p.duration_ms, p.published_at,
               left(coalesce(p.title, p.caption), 200) AS caption, p.permalink, p.thumbnail_url, lv.views, lv.at,
               extract(epoch FROM lv.at - p.published_at) / 3600 AS age_h
        FROM publications p JOIN social_accounts a ON a.id = p.social_account_id
@@ -62,11 +62,10 @@ export async function breakoutRadar(db: Db, o: { windowH?: number; now?: Date } 
           ORDER BY abs(extract(epoch FROM o.observed_at - q.published_at) / 3600 - c.age_h), o.id DESC LIMIT 1) pv ON true
        WHERE c.age_h IS NOT NULL AND q.id <> c.id AND q.platform = c.platform AND q.media_kind = c.media_kind AND q.deleted_on_platform_at IS NULL
          AND q.published_at < c.published_at AND q.published_at >= c.published_at - interval '90 days'
-         -- Instagram Reels: Trial Reels against Trial Reels, regular against regular. A Reel nobody has classified yet is
-         -- compared with every Reel; classified Reels never use unclassified ones as peers.
-         AND (c.platform <> 'instagram' OR c.media_kind <> 'reel'
-              OR (NOT c.is_trial_reel AND c.grid IS NULL)
-              OR (q.is_trial_reel = c.is_trial_reel AND (q.is_trial_reel OR q.profile_grid_visible IS NOT NULL)))
+         -- Instagram Reels: Trial Reels (incl. graduated) against Trial Reels, originals against originals. A Reel nobody has
+         -- classified yet is compared with every Reel; classified Reels never use unclassified ones as peers.
+         AND (c.platform <> 'instagram' OR c.media_kind <> 'reel' OR c.cls = 'unclassified'
+              OR (q.reel_class <> 'unclassified' AND q.is_trial_reel = c.is_trial_reel))
          AND (c.platform <> 'youtube' OR (coalesce(q.duration_ms, 0) > ${LONG_FORM_MIN_MS}) = (coalesce(c.duration_ms, 0) > ${LONG_FORM_MIN_MS}))
      ) pr ON true
      ORDER BY c.published_at DESC`, [now, windowH])).rows;
@@ -83,8 +82,8 @@ export async function breakoutRadar(db: Db, o: { windowH?: number; now?: Date } 
   });
 }
 
-function groupLabel(r: { platform: string; media_kind: string; is_trial_reel: boolean; grid: boolean | null; duration_ms: number | null }): string {
-  if (r.platform === "instagram" && r.media_kind === "reel") return r.is_trial_reel ? "Trial Reels" : r.grid === null ? "all Reels (not classified yet)" : "regular Reels";
+function groupLabel(r: { platform: string; media_kind: string; is_trial_reel: boolean; cls: string | null; duration_ms: number | null }): string {
+  if (r.platform === "instagram" && r.media_kind === "reel") return r.cls === "unclassified" ? "all Reels (not classified yet)" : r.is_trial_reel ? "Trial Reels" : "original Reels";
   if (r.platform === "instagram") return `Instagram ${r.media_kind}s`;
   if (r.platform === "tiktok") return "TikTok videos";
   return (r.duration_ms ?? 0) > LONG_FORM_MIN_MS ? "long-form YouTube videos" : "YouTube Shorts";

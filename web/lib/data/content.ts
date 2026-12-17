@@ -1,4 +1,5 @@
 import "server-only";
+import { isOriginalSql } from "../../../src/trials/classification";
 import { db } from "../db";
 import type { Platform } from "../context";
 import { METRICS, type MetricKey, latestValueSql, snapshotJoinSql } from "./metrics";
@@ -14,7 +15,7 @@ export const SORTS: Array<{ key: SortKey; label: string }> = [
 
 export interface ContentFilter {
   platform?: Platform | null;
-  kind?: "all" | "regular" | "trial";
+  kind?: "all" | "regular" | "trial" | "unclassified";
   q?: string;
   start?: Date | null;
   end?: Date | null;
@@ -28,7 +29,7 @@ export interface ContentFilter {
 }
 
 export interface ContentItem {
-  id: string; platform: Platform; handle: string; mediaKind: string; productType: string | null; isTrialReel: boolean; gridVisible: boolean | null;
+  id: string; platform: Platform; handle: string; mediaKind: string; productType: string | null; isTrialReel: boolean; reelClass: string | null; gridVisible: boolean | null;
   caption: string | null; title: string | null; permalink: string | null; publishedAt: Date | null; thumbnailUrl: string | null;
   thumbnailExpiresAt: Date | null; durationMs: number | null; pillar: string | null; masterCode: string | null;
   values: Partial<Record<MetricKey, number | null>>;
@@ -42,7 +43,8 @@ function where(f: ContentFilter, params: unknown[]): string {
   const add = (v: unknown) => { params.push(v); return `$${params.length}`; };
   if (f.platform) w.push(`p.platform = ${add(f.platform)}::platform`);
   if (f.kind === "trial") w.push("p.is_trial_reel");
-  if (f.kind === "regular") w.push("NOT p.is_trial_reel");
+  if (f.kind === "regular") w.push(isOriginalSql("p"));
+  if (f.kind === "unclassified") w.push("p.reel_class = 'unclassified'");
   if (f.q && f.q.trim()) {
     const q = `%${f.q.trim().replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
     const ph = add(q);
@@ -76,7 +78,7 @@ export async function contentLibrary(f: ContentFilter): Promise<{ items: Content
   const lim = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
   const sql = `
     WITH base AS (
-      SELECT p.id, p.platform, a.handle, p.media_kind::text AS "mediaKind", p.media_product_type AS "productType", p.is_trial_reel AS "isTrialReel",
+      SELECT p.id, p.platform, a.handle, p.media_kind::text AS "mediaKind", p.media_product_type AS "productType", p.is_trial_reel AS "isTrialReel", p.reel_class::text AS "reelClass",
              p.profile_grid_visible AS "gridVisible", left(p.caption, 400) AS caption, p.title, p.permalink, p.published_at AS "publishedAt",
              p.thumbnail_url AS "thumbnailUrl", p.thumbnail_expires_at AS "thumbnailExpiresAt", p.duration_ms AS "durationMs",
              cp.name AS pillar, mc.master_code AS "masterCode"
@@ -108,7 +110,7 @@ export async function contentLibrary(f: ContentFilter): Promise<{ items: Content
     for (const m of METRICS) values[m.key] = r[m.key];
     values.interactions = r.interactionsResolved;
     return {
-      id: r.id, platform: r.platform, handle: r.handle, mediaKind: r.mediaKind, productType: r.productType, isTrialReel: r.isTrialReel, gridVisible: r.gridVisible,
+      id: r.id, platform: r.platform, handle: r.handle, mediaKind: r.mediaKind, productType: r.productType, isTrialReel: r.isTrialReel, reelClass: r.reelClass, gridVisible: r.gridVisible,
       caption: r.caption, title: r.title, permalink: r.permalink, publishedAt: r.publishedAt, thumbnailUrl: r.thumbnailUrl, thumbnailExpiresAt: r.thumbnailExpiresAt,
       durationMs: r.durationMs, pillar: r.pillar, masterCode: r.masterCode, values, engagementRate: r.engagementRate, sharesPer1k: r.sharesPer1k, savesPer1k: r.savesPer1k, viewsPerDay: r.viewsPerDay,
       ageHours: r.ageHours, viewsQuality: r.viewsQuality, viewsObservedAt: r.viewsObservedAt, viewsSource: r.viewsSource, observations: r.observations,
@@ -125,7 +127,7 @@ export async function pillars(): Promise<Array<{ id: string; name: string; posts
 }
 
 /** Publications per day (display tz) for the calendar and publishing-frequency charts. */
-export async function publishingByDay(o: { start: Date | null; end: Date; platform?: Platform | null }): Promise<Array<{ day: string; platform: Platform; regular: number; trial: number; views: number | null }>> {
+export async function publishingByDay(o: { start: Date | null; end: Date; platform?: Platform | null }): Promise<Array<{ day: string; platform: Platform; regular: number; trial: number; unclassified: number; views: number | null }>> {
   const params: unknown[] = [o.end];
   let w = "a.is_owned AND p.published_at < $1";
   if (o.start) { params.push(o.start); w += ` AND p.published_at >= $${params.length}`; }
@@ -133,7 +135,8 @@ export async function publishingByDay(o: { start: Date | null; end: Date; platfo
   params.push(process.env.DISPLAY_TIMEZONE || "America/New_York");
   return (await db().query(
     `SELECT to_char(p.published_at AT TIME ZONE $${params.length}, 'YYYY-MM-DD') AS day, p.platform::text AS platform,
-            count(*) FILTER (WHERE NOT p.is_trial_reel)::int AS regular, count(*) FILTER (WHERE p.is_trial_reel)::int AS trial,
+            count(*) FILTER (WHERE ${isOriginalSql("p")})::int AS regular, count(*) FILTER (WHERE p.is_trial_reel)::int AS trial,
+            count(*) FILTER (WHERE p.reel_class = 'unclassified')::int AS unclassified,
             sum(${latestValueSql("views")}) AS views
      FROM publications p JOIN social_accounts a ON a.id = p.social_account_id WHERE ${w}
      GROUP BY 1, 2 ORDER BY 1`,

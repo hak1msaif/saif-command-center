@@ -14,7 +14,7 @@ export default async function ContentPage({ searchParams }: { searchParams: SP }
   const sp = await searchParams;
   const ctx = await getCtx(sp);
   const view = (["grid", "table", "list"] as const).find((v) => v === one(sp.view)) ?? "grid";
-  const kind = (["all", "regular", "trial"] as const).find((v) => v === one(sp.kind)) ?? "all";
+  const kind = (["all", "regular", "trial", "unclassified"] as const).find((v) => v === one(sp.kind)) ?? "all";
   const sort = (SORTS.map((s) => s.key) as string[]).includes(one(sp.sort) ?? "") ? (one(sp.sort) as SortKey) : "published";
   const dir = one(sp.dir) === "asc" ? "asc" : "desc";
   const q = (one(sp.q) ?? "").slice(0, 100);

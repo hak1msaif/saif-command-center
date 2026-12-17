@@ -59,25 +59,20 @@ export default async function TrialsPage({ searchParams }: { searchParams: SP })
       {one(sp.error) && !ERR[one(sp.error)!] && <Notice tone="warn">{one(sp.error)}</Notice>}
 
       <Card>
-        <CardHeader title="Where the Trial Reel designation comes from" info="Instagram's API does not expose a Trial Reel flag. The designation is a recorded owner confirmation applied to Reels that Instagram reports as hidden from the profile grid." />
-        <div className="grid grid-cols-1 gap-4 text-xs leading-relaxed text-muted lg:grid-cols-3">
-          <div>
-            <p className="font-medium text-ink">Signal</p>
-            <p className="mt-1">Instagram reports <code className="text-ink">on_profile_grid = false</code> for {fmtInt(cls.trials + cls.hiddenNotTrial)} Reels (via the Buzzfy export of Instagram API data). Only {fmtInt(cls.reelsOnGrid)} of {fmtInt(cls.reels)} Reels appear on the grid.</p>
-          </div>
-          <div>
-            <p className="font-medium text-ink">Confirmation</p>
-            <p className="mt-1">{cls.confirmedAt ? <>Confirmed by {String(cls.confirmedDetail?.confirmedBy ?? cls.confirmedBy)} and recorded in the audit log on {fmtDate(cls.confirmedAt, true)}: {fmtInt(Number(cls.confirmedDetail?.marked ?? cls.trials))} grid-hidden Reels tagged as Trial Reels.</> : "No confirmation is recorded in the audit log."}</p>
-          </div>
-          <div>
-            <p className="font-medium text-ink">Validation</p>
-            <ul className="mt-1 space-y-0.5">
-              <li>Trial Reels span {fmtDate(cls.firstTrial)} → {fmtDate(cls.lastTrial)}.</li>
-              <li>{cls.hiddenNotTrial ? `${fmtInt(cls.hiddenNotTrial)} grid-hidden Reels are not tagged (needs review).` : "Every grid-hidden Reel is tagged; none left unexplained."}</li>
-              <li>{cls.reelsAfterConfirmation ? <span className="text-warn">{fmtInt(cls.reelsAfterConfirmation)} newer Reels aren&apos;t classified yet: the live API can&apos;t tell whether they are trials. <a href="#classify" className="underline">Classify them</a>.</span> : "Every newer Reel has been classified."}</li>
-            </ul>
-          </div>
+        <CardHeader title="How Reels are classified" info="Instagram's API has no Trial Reel field (checked Dec 17 2026). A Reel only counts as an original or a Trial Reel when you classified it, or when the Command Center published it itself."
+          action={<ButtonLink href="/trials/classify">Review and classify</ButtonLink>} />
+        <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">
+          {[["Original", cls.original], ["Trial Reel", cls.trial], ["Graduated Trial", cls.graduated], ["Unclassified", cls.unclassified], ["Locked", cls.locked]].map(([k, v]) => (
+            <div key={String(k)} className="rounded-lg border border-line p-2.5"><p className="text-faint">{k}</p><p className="num mt-0.5 text-lg font-semibold">{fmtInt(Number(v))}</p></div>
+          ))}
         </div>
+        <ul className="mt-3 space-y-0.5 text-xs leading-relaxed text-muted">
+          <li>{fmtInt(cls.reels)} Instagram Reels in total. Unclassified Reels are left out of every Trial vs original benchmark, target count and peer comparison.</li>
+          <li>{fmtInt(cls.legacy_trial_labels)} Reels carried the Dec 15 label &ldquo;hidden from the profile grid = Trial Reel&rdquo;. That rule was withdrawn on Dec 17; their old label is kept for the record and shown on the review screen.</li>
+          <li>Evidence from Instagram: {fmtInt(cls.shared_to_feed)} Reels are also shared to the Feed, {fmtInt(cls.not_shared_to_feed)} are not, {fmtInt(cls.shared_unknown)} not reported yet. That is not a Trial Reel flag.</li>
+          {cls.flagged > 0 && <li className="text-warn">{fmtInt(cls.flagged)} Trial Reels are now shared to the Feed: they may have been shared with everyone. <a className="underline" href="/trials/classify?cls=flagged">Review them</a>.</li>}
+          {cls.trial + cls.graduated > 0 && <li>Classified Trial Reels span {fmtDate(cls.firstTrial)} → {fmtDate(cls.lastTrial)}.</li>}
+        </ul>
       </Card>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-6">
@@ -113,8 +108,9 @@ export default async function TrialsPage({ searchParams }: { searchParams: SP })
         </Card>
         <Card className="xl:col-span-5">
           <div id="classify" />
-          <CardHeader title={<span className="flex items-center gap-2"><Tags className="size-4" /> New Reels to classify ({fmtInt(unclassified.total)})</span>}
-            subtitle="Instagram's API doesn't say whether a Reel is a Trial Reel. Tell the Command Center which ones are, so targets, the leaderboard and breakouts compare like with like." />
+          <CardHeader title={<span className="flex items-center gap-2"><Tags className="size-4" /> Newest unclassified Reels ({fmtInt(unclassified.total)})</span>}
+            subtitle="Instagram's API doesn't say whether a Reel is a Trial Reel. Classify the newest ones here, or use the full review screen for bulk work, corrections and locking."
+            action={<ButtonLink href="/trials/classify">Full review screen</ButtonLink>} />
           {isOwner ? <ReelClassifier total={unclassified.total} rows={unclassified.rows} back="/trials#classify" />
             : <p className="mt-2 text-sm text-muted">{unclassified.total ? "The owner classifies new Reels." : "Every Reel is classified."}</p>}
         </Card>

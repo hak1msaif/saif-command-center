@@ -7,7 +7,7 @@ import { Thumb } from "../../../components/thumb";
 import { PlatformIcon } from "../../../components/platform";
 
 export interface LibItem {
-  id: string; platform: string; handle: string; mediaKind: string; isTrialReel: boolean; caption: string | null; title: string | null; permalink: string | null;
+  id: string; platform: string; handle: string; mediaKind: string; isTrialReel: boolean; reelClass?: string | null; caption: string | null; title: string | null; permalink: string | null;
   publishedAt: string | null; thumbnailUrl: string | null; durationMs: number | null; pillar: string | null; masterCode: string | null;
   values: Partial<Record<string, number | null>>; engagementRate: number | null; viewsPerDay: number | null; ageHours: number | null;
   viewsQuality: string | null; viewsObservedAt: string | null; viewsSource: string | null; observations: number; thumbnailExpiresAt: null;
@@ -90,7 +90,7 @@ export function LibraryClient(p: Props) {
           {p.platforms.map((x) => <option key={x} value={x}>{x === "tiktok" ? "TikTok" : x === "youtube" ? "YouTube" : "Instagram"}</option>)}
         </select>
         <select aria-label="Type" className={ctl} value={p.kind} onChange={(e) => push({ kind: e.target.value === "all" ? null : e.target.value })}>
-          <option value="all">Regular + Trial</option><option value="regular">Regular only</option><option value="trial">Trial Reels only</option>
+          <option value="all">All posts</option><option value="regular">Originals only</option><option value="trial">Trial Reels only</option><option value="unclassified">Unclassified Reels</option>
         </select>
         <select aria-label="Content pillar" className={ctl} value={p.pillar ?? ""} onChange={(e) => push({ pillar: e.target.value || null })} disabled={!p.pillars.length}
           title={p.pillars.length ? "Filter by content pillar" : "No content pillars defined yet"}>
@@ -166,7 +166,8 @@ export function LibraryClient(p: Props) {
                     <input type="checkbox" checked={on} onChange={() => toggle(i.id)} className="accent-[#dc2626]" aria-label="Select for comparison" />
                   </label>
                   <div className="pointer-events-none absolute right-2 top-2 flex gap-1">
-                    {i.isTrialReel && <span className="rounded bg-accent px-1.5 text-[10px] font-semibold uppercase text-white">Trial</span>}
+                    {i.isTrialReel && <span className="rounded bg-accent px-1.5 text-[10px] font-semibold uppercase text-white">{i.reelClass === "graduated_trial" ? "Graduated" : "Trial"}</span>}
+                    {i.reelClass === "unclassified" && <span className="rounded bg-black/70 px-1.5 text-[10px] font-semibold uppercase text-white/70" title="Not classified as original or Trial Reel yet">Unclassified</span>}
                     {i.durationMs ? <span className="rounded bg-black/70 px-1 text-[10px] text-white">{dur(i.durationMs)}</span> : null}
                   </div>
                   <div className="p-2.5">

@@ -71,15 +71,15 @@ export async function productionProgress(db: Db, now = new Date(), days = 7): Pr
     `WITH d AS (
        SELECT generate_series(($1::timestamptz AT TIME ZONE '${TZ}')::date - ($2::int - 1), ($1::timestamptz AT TIME ZONE '${TZ}')::date, interval '1 day')::date AS day),
      p AS (
-       SELECT p.platform::text AS platform, p.media_kind::text AS kind, p.is_trial_reel, p.profile_grid_visible AS grid, p.duration_ms,
+       SELECT p.platform::text AS platform, p.media_kind::text AS kind, p.reel_class::text AS cls, p.duration_ms,
               (p.published_at AT TIME ZONE '${TZ}')::date AS day
        FROM publications p JOIN social_accounts a ON a.id = p.social_account_id
        WHERE a.is_owned AND p.deleted_on_platform_at IS NULL AND p.published_at IS NOT NULL
          AND p.published_at >= $1::timestamptz - make_interval(days => $2::int + 1) AND p.published_at <= $1::timestamptz)
      SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
-       count(p.*) FILTER (WHERE p.platform = 'instagram' AND p.kind = 'reel' AND NOT p.is_trial_reel AND p.grid IS TRUE)::int AS "igOriginals",
-       count(p.*) FILTER (WHERE p.platform = 'instagram' AND p.is_trial_reel)::int AS "igTrials",
-       count(p.*) FILTER (WHERE p.platform = 'instagram' AND p.kind = 'reel' AND NOT p.is_trial_reel AND p.grid IS NULL)::int AS "igUnclassified",
+       count(p.*) FILTER (WHERE p.platform = 'instagram' AND p.kind = 'reel' AND p.cls = 'original')::int AS "igOriginals",
+       count(p.*) FILTER (WHERE p.platform = 'instagram' AND p.kind = 'reel' AND p.cls IN ('trial', 'graduated_trial'))::int AS "igTrials",
+       count(p.*) FILTER (WHERE p.platform = 'instagram' AND p.kind = 'reel' AND p.cls = 'unclassified')::int AS "igUnclassified",
        count(p.*) FILTER (WHERE p.platform = 'tiktok')::int AS tiktok,
        count(p.*) FILTER (WHERE p.platform = 'youtube' AND p.kind <> 'live' AND p.duration_ms <= ${LONG_FORM_MIN_MS})::int AS "youtubeShort",
        count(p.*) FILTER (WHERE p.platform = 'youtube' AND p.kind <> 'live' AND p.duration_ms > ${LONG_FORM_MIN_MS})::int AS "youtubeLong"
