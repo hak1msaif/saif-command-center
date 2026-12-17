@@ -226,6 +226,31 @@ export class StorageClient {
     await this.send({ method: "DELETE", key, raw });
   }
 
+  /** Objects under a prefix (full keys, with sizes and dates), for retention clean-up. */
+  async listObjects(prefix: string, raw = false): Promise<Array<{ key: string; size: number; lastModified: Date }>> {
+    const out: Array<{ key: string; size: number; lastModified: Date }> = [];
+    let token: string | null = null;
+    for (let page = 0; page < 50; page++) {
+      const query: Record<string, string> = { "list-type": "2", prefix: raw ? prefix : this.cfg.prefix + prefix, "max-keys": "1000" };
+      if (token) query["continuation-token"] = token;
+      const res = await this.send({ method: "GET", key: "", raw: true, query });
+      const xml = await res.text();
+      for (const c of xmlAll(xml, "Contents")) {
+        out.push({ key: xmlUnescape(xmlTag(c, "Key") ?? ""), size: Number(xmlTag(c, "Size")), lastModified: new Date(xmlTag(c, "LastModified") ?? 0) });
+      }
+      token = xmlTag(xml, "IsTruncated") === "true" ? xmlUnescape(xmlTag(xml, "NextContinuationToken") ?? "") : null;
+      if (!token) break;
+    }
+    return out;
+  }
+
+  /** Unfinished multipart uploads under a prefix (full keys). */
+  async listMultipartUploads(prefix: string): Promise<Array<{ key: string; uploadId: string; initiated: Date }>> {
+    const res = await this.send({ method: "GET", key: "", raw: true, query: { uploads: "", prefix: this.cfg.prefix + prefix, "max-uploads": "1000" } });
+    const xml = await res.text();
+    return xmlAll(xml, "Upload").map((u) => ({ key: xmlUnescape(xmlTag(u, "Key") ?? ""), uploadId: xmlUnescape(xmlTag(u, "UploadId") ?? ""), initiated: new Date(xmlTag(u, "Initiated") ?? 0) }));
+  }
+
   /** Bucket-level settings (CORS, lifecycle, versioning). These need Content-MD5. */
   async putBucketConfig(sub: "cors" | "lifecycle" | "versioning", xml: string): Promise<void> {
     const md5 = createHash("md5").update(xml).digest("base64");

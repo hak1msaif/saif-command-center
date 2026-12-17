@@ -4,10 +4,10 @@
  * 1. Round trip: a small file is written, read back with a presigned link and deleted; then a two-part upload is done the way a
  *    phone does it (presigned part links, no key in the browser), listed, joined, read back and deleted. Everything lives
  *    under checks/ and is removed again.
- * 2. Settings (with --apply): CORS so app.closingsaif.com and staging may send parts straight to the bucket; a lifecycle that
- *    clears unfinished uploads after 7 days and nightly database copies after 30 days; versioning, only when the bucket also
- *    accepts the rule that clears replaced versions after 30 days (so deleted footage doesn't stay billed for ever).
- * Every step reports ok or the bucket's own error; a refused setting leaves the bucket as it was.
+ * 2. Listing (used by the app's own clean-up of old backups and unfinished uploads) and a CORS preflight from the app and
+ *    staging origins, which passes once CORS is set on the bucket in the DigitalOcean control panel.
+ * 3. With --apply: tries to set CORS through the API (needs a key with bucket-settings rights; the limited key is refused).
+ * Every step reports ok or the bucket's own error.
  */
 import { randomBytes, createHash } from "node:crypto";
 import { StorageClient, presign, storageFromEnv } from "../src/storage/s3.ts";
@@ -70,26 +70,29 @@ if (ok) {
   await step("delete it", async () => { await s3.deleteObject(big); });
 }
 
+// Listing is what the app's own clean-up uses (old backups, unfinished uploads), since this key can't set bucket rules.
+await step("list files (for clean-up)", async () => `${(await s3.listObjects("checks/")).length} test files left`);
+await step("list unfinished uploads (for clean-up)", async () => `${(await s3.listMultipartUploads("")).length} unfinished`);
+
+// The browser asks permission (a CORS preflight) before each PUT. This passes once CORS is set on the bucket.
+for (const origin of ["https://app.closingsaif.com", "https://staging.closingsaif.com"]) {
+  await step(`browser uploads allowed from ${origin}`, async () => {
+    const url = presign(s3.cfg, { method: "PUT", key: "checks/preflight.bin", query: { partNumber: "1", uploadId: "x" }, expiresIn: 300 });
+    const res = await fetch(url, { method: "OPTIONS", headers: { Origin: origin, "Access-Control-Request-Method": "PUT" } });
+    const allowOrigin = res.headers.get("access-control-allow-origin");
+    const methods = res.headers.get("access-control-allow-methods") ?? "";
+    if (!res.ok || !(allowOrigin === origin || allowOrigin === "*") || !/PUT/i.test(methods)) {
+      throw new Error(`not yet: ${res.status}, allow-origin ${allowOrigin ?? "none"}, methods ${methods || "none"} (set CORS in the DigitalOcean control panel)`);
+    }
+    return `allowed (${methods})`;
+  });
+}
+
 if (apply) {
+  // Needs a key with bucket-settings rights; the limited key gets "Access Denied", which is reported and changes nothing.
   const cors = `<CORSConfiguration>${["https://app.closingsaif.com", "https://staging.closingsaif.com"].map((o) =>
     `<CORSRule><AllowedOrigin>${o}</AllowedOrigin><AllowedMethod>PUT</AllowedMethod><AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3000</MaxAgeSeconds></CORSRule>`).join("")}</CORSConfiguration>`;
-  await step("CORS: app and staging may upload parts directly", async () => { await s3.putBucketConfig("cors", cors); });
-
-  const rules = (noncurrent: boolean) => `<LifecycleConfiguration>` +
-    `<Rule><ID>abort-unfinished-uploads</ID><Prefix></Prefix><Status>Enabled</Status><AbortIncompleteMultipartUpload><DaysAfterInitiation>7</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule>` +
-    `<Rule><ID>database-backups-30-days</ID><Prefix>backups/</Prefix><Status>Enabled</Status><Expiration><Days>30</Days></Expiration></Rule>` +
-    (noncurrent ? `<Rule><ID>replaced-versions-30-days</ID><Prefix></Prefix><Status>Enabled</Status><NoncurrentVersionExpiration><NoncurrentDays>30</NoncurrentDays></NoncurrentVersionExpiration></Rule>` : "") +
-    `</LifecycleConfiguration>`;
-  const withNoncurrent = await step("lifecycle: unfinished uploads 7 days, backups 30 days, replaced versions 30 days", async () => { await s3.putBucketConfig("lifecycle", rules(true)); });
-  if (withNoncurrent) {
-    await step("versioning on", async () => { await s3.putBucketConfig("versioning", `<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`); });
-  } else {
-    await step("lifecycle without the replaced-versions rule (versioning left off)", async () => { await s3.putBucketConfig("lifecycle", rules(false)); });
-  }
-  await step("read settings back", async () => {
-    const [c, l, v] = await Promise.all([s3.getBucketConfig("cors"), s3.getBucketConfig("lifecycle"), s3.getBucketConfig("versioning")]);
-    return `cors ${c ? "set" : "none"}; lifecycle rules ${(l?.match(/<Rule>/g) ?? []).length}; versioning ${v?.match(/<Status>(\w+)<\/Status>/)?.[1] ?? "off"}`;
-  });
+  await step("set CORS through the API", async () => { await s3.putBucketConfig("cors", cors); });
 }
 
 console.log(JSON.stringify({ bucket: cfg.bucket, region: cfg.region, endpoint: cfg.endpoint, results }, null, 2));
