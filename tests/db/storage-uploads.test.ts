@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { StorageClient, type StorageConfig } from "../../src/storage/s3.ts";
-import { abortUpload, completeUpload, downloadLink, PART_SIZE, signParts, startUpload, storageHousekeeping, UploadError, verifyUploads } from "../../src/storage/uploads.ts";
+import { abortUpload, completeUpload, downloadLink, PART_SIZE, purgeRawFootage, signParts, startUpload, storageHousekeeping, UploadError, verifyUploads } from "../../src/storage/uploads.ts";
+import { migrate } from "../../src/db/migrate.ts";
 import { TEST_DB, freshDb } from "./helpers.ts";
 
 /** A small in-memory S3 (path-style) with just the calls footage uploads use. */
@@ -166,8 +168,53 @@ describe("footage uploads", () => {
     await db.query("UPDATE media_uploads SET created_at = now() - interval '8 days' WHERE id = $1", [a.upload.id]);
     s3.objects.set("staging/backups/old.dump", { body: Buffer.from("x"), modified: new Date(Date.now() - 31 * 86400_000) });
     s3.objects.set("staging/backups/new.dump", { body: Buffer.from("y"), modified: new Date() });
-    expect(await storageHousekeeping(pool, client)).toEqual({ aborted: 1, backupsDeleted: 1 });
+    expect(await storageHousekeeping(pool, client)).toEqual({ aborted: 1, backupsDeleted: 1, rawPurged: 0, rawBytesFreed: 0 });
     expect([...s3.objects.keys()]).toEqual(["staging/backups/new.dump"]);
     expect((await one("SELECT status FROM media_uploads WHERE id = $1", [a.upload.id])).status).toBe("aborted");
+  });
+
+  it("deletes raw footage 90 days after first publishing, and nothing else", async () => {
+    const acct = (await one("INSERT INTO social_accounts (platform, platform_account_id, handle) VALUES ('instagram', 'ig-purge', 'purge') RETURNING id")).id;
+    const now = new Date("2026-12-17T12:00:00Z");
+    let n = 0;
+    const item = async (publishedDaysAgo: number | null) => {
+      const c = await content();
+      if (publishedDaysAgo !== null) {
+        await db.query("INSERT INTO publications (master_content_id, social_account_id, platform, platform_media_id, media_kind, published_at) VALUES ($1, $2, 'instagram', $3, 'reel', $4)",
+          [c.mcId, acct, `m-${++n}`, new Date(now.getTime() - publishedDaysAgo * 86400_000)]);
+      }
+      const add = async (kind: string, key: string) => {
+        if (key.startsWith("staging/")) s3.objects.set(key, { body: Buffer.from(key), modified: now });
+        const uri = key.startsWith("staging/") ? `s3://b/${key}` : key;
+        return (await one("INSERT INTO creative_assets (master_content_id, kind, storage_uri, bytes) VALUES ($1, $2, $3, 10) RETURNING id", [c.mcId, kind, uri])).id as string;
+      };
+      return {
+        ...c,
+        raw: await add("raw_footage", `staging/raw/${c.code}/t.mov`),
+        drive: await add("raw_footage", "gdrive://abc"),
+        final: await add("final_master", `staging/edits/${c.code}/f.mp4`),
+      };
+    };
+    const old = await item(91), recent = await item(10), never = await item(null);
+
+    expect(await purgeRawFootage(pool, client, now)).toEqual({ rawPurged: 1, rawBytesFreed: 10 });
+    expect(s3.objects.has(`staging/raw/${old.code}/t.mov`)).toBe(false);
+    expect(s3.objects.has(`staging/edits/${old.code}/f.mp4`)).toBe(true);                // finished edit kept
+    expect(s3.objects.has(`staging/raw/${recent.code}/t.mov`)).toBe(true);
+    expect(s3.objects.has(`staging/raw/${never.code}/t.mov`)).toBe(true);
+    const a = await one("SELECT purged_at, purge_reason FROM creative_assets WHERE id = $1", [old.raw]);
+    expect(a.purged_at).not.toBeNull();
+    expect(a.purge_reason).toMatch(/90 days after publishing/);
+    expect((await one("SELECT purged_at FROM creative_assets WHERE id = $1", [old.drive])).purged_at).toBeNull();  // Drive links untouched
+    expect((await one("SELECT action, detail FROM audit_log WHERE subject_id = $1 AND action = 'raw_footage_deleted'", [old.mcId])).detail).toMatchObject({ asset_id: old.raw, retention_days: 90 });
+    expect(await downloadLink(pool, client, owner, old.raw)).toBeNull();
+    expect(await purgeRawFootage(pool, client, now)).toEqual({ rawPurged: 0, rawBytesFreed: 0 });   // once only
+  });
+
+  it("rolls 0019 back cleanly and re-applies", async () => {
+    const down = await readFile(new URL("../../db/rollback/0019_raw_retention.down.sql", import.meta.url), "utf8");
+    await db.query(down);
+    expect((await one("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'creative_assets' AND column_name = 'purged_at'")).n).toBe(0);
+    expect(await migrate(TEST_DB)).toEqual(["0019_raw_retention"]);
   });
 });

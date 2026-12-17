@@ -227,9 +227,9 @@ export async function abortUpload(pool: pg.Pool, s3: StorageClient, userId: stri
 /** A 15-minute download link for a stored file of this bucket, logged. Null for files kept elsewhere (Drive). */
 export async function downloadLink(pool: pg.Pool, s3: StorageClient, userId: string, assetId: string, now = new Date()) {
   const a = (await pool.query(
-    `SELECT a.id, a.storage_uri, a.master_content_id, coalesce(u.file_name, 'footage') AS file_name
+    `SELECT a.id, a.storage_uri, a.master_content_id, a.purged_at, coalesce(u.file_name, 'footage') AS file_name
        FROM creative_assets a LEFT JOIN media_uploads u ON u.asset_id = a.id WHERE a.id = $1`, [assetId])).rows[0];
-  const key = a ? keyFromUri(s3.cfg, a.storage_uri) : null;
+  const key = a && !a.purged_at ? keyFromUri(s3.cfg, a.storage_uri) : null;
   if (!a || !key) return null;
   const name = String(a.file_name).replace(/["\\\r\n]/g, "");
   const url = presign(s3.cfg, {
@@ -295,9 +295,44 @@ export async function verifyUploads(pool: pg.Pool, s3: StorageClient, o: { maxBy
   return out;
 }
 
+export const RAW_RETENTION_DAYS = 90;
+
+/**
+ * Deletes raw footage files from the bucket once their video was first published more than `days` ago (owner's choice:
+ * 90 days). Only raw takes stored in this bucket; finished edits, renders and Drive links are never touched. The asset
+ * row stays, marked purged, and each deletion is in the audit log. "Published" = the earliest of the item's linked
+ * platform posts and its move to the published state.
+ */
+export async function purgeRawFootage(pool: pg.Pool, s3: StorageClient, now = new Date(), o: { days?: number; limit?: number } = {}) {
+  const days = o.days ?? RAW_RETENTION_DAYS;
+  const cutoff = new Date(now.getTime() - days * 86400_000);
+  const rows = (await pool.query(
+    `SELECT a.id, a.storage_uri, a.bytes, mc.id AS mc_id, mc.master_code, f.first_at
+       FROM creative_assets a
+       JOIN master_contents mc ON mc.id = a.master_content_id
+       CROSS JOIN LATERAL (SELECT least(
+              (SELECT min(p.published_at) FROM publications p WHERE p.master_content_id = mc.id),
+              (SELECT min(t.created_at) FROM content_transitions t WHERE t.master_content_id = mc.id AND t.to_state = 'published')) AS first_at) f
+      WHERE a.kind = 'raw_footage' AND a.purged_at IS NULL AND a.storage_uri LIKE $1 AND f.first_at < $2
+      ORDER BY f.first_at LIMIT $3`, [`s3://${s3.cfg.bucket}/%`, cutoff, o.limit ?? 500])).rows;
+  let purged = 0, bytes = 0;
+  for (const r of rows) {
+    const key = keyFromUri(s3.cfg, r.storage_uri);
+    if (!key) continue;
+    await s3.deleteObject(key, true).catch((e) => { if (!(e instanceof StorageError && e.status === 404)) throw e; });
+    const reason = `Raw footage deleted ${days} days after publishing (first published ${new Date(r.first_at).toISOString().slice(0, 10)})`;
+    const done = await pool.query("UPDATE creative_assets SET purged_at = $2, purge_reason = $3 WHERE id = $1 AND purged_at IS NULL", [r.id, now, reason]);
+    if (done.rowCount) {
+      await audit(pool, null, "raw_footage_deleted", r.mc_id, { asset_id: r.id, key, bytes: Number(r.bytes ?? 0), first_published_at: r.first_at, retention_days: days });
+      purged++; bytes += Number(r.bytes ?? 0);
+    }
+  }
+  return { rawPurged: purged, rawBytesFreed: bytes };
+}
+
 /**
  * Housekeeping the bucket rules would otherwise do (the upload key can't set bucket rules): cancel uploads left unfinished
- * for 7 days, and delete database backup copies older than 30 days.
+ * for 7 days, delete database backup copies older than 30 days, and delete raw footage 90 days after publishing.
  */
 export async function storageHousekeeping(pool: pg.Pool, s3: StorageClient, now = new Date()) {
   const cutoff = new Date(now.getTime() - 7 * 86400_000);
@@ -319,5 +354,6 @@ export async function storageHousekeeping(pool: pg.Pool, s3: StorageClient, now 
   for (const o of await s3.listObjects("backups/")) {
     if (o.lastModified < backupCutoff) { await s3.deleteObject(o.key, true); backupsDeleted++; }
   }
-  return { aborted, backupsDeleted };
+  const raw = await purgeRawFootage(pool, s3, now);
+  return { aborted, backupsDeleted, ...raw };
 }

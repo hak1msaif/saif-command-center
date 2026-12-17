@@ -357,7 +357,7 @@ function CommentRow({ c, code, canEdit }: { c: { id: string; body: string; who: 
   );
 }
 
-type TakeRow = { id: string; name: string; assetId: string | null; storageUri: string | null; sha256: string | null; assetVersion: number | null };
+type TakeRow = { id: string; name: string; assetId: string | null; storageUri: string | null; sha256: string | null; assetVersion: number | null; purgedAt?: Date | null };
 
 /** A take's footage: its uploaded file or Drive link (and whether it was checked), or a way to add one. */
 function TakeFile({ t, code, canEdit, canUpload }: { t: TakeRow; code: string; canEdit: boolean; canUpload: boolean }) {
@@ -380,6 +380,7 @@ function TakeFile({ t, code, canEdit, canUpload }: { t: TakeRow; code: string; c
       </div>
     );
   }
+  if (t.purgedAt) return <span className="text-faint" title={`Deleted ${fmtDate(t.purgedAt)}`}>Raw file deleted 90 days after publishing</span>;
   return (
     <div className="flex flex-col gap-1">
       <span className="flex flex-wrap items-center gap-1.5">
