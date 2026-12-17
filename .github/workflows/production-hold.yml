@@ -1,0 +1,44 @@
+# Production hold (final directive, section 02). Manual only.
+#   status: read-only evidence (settings, daily cycles, open agent work, post queue, last worker runs).
+#   hold:   as the owner, switch the daily cycle off, pause publishing and cancel any running cycle; then wait for the
+#           worker's next daily-cycle and publishing runs and print the evidence again, so the effect is shown, not assumed.
+# Releasing the hold is the owner's job in the app (Briefing: daily cycle switch; Publishing: Resume).
+name: Production hold
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "status (read-only) or hold"
+        required: true
+        default: status
+        type: choice
+        options: [status, hold]
+jobs:
+  hold:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Run
+        run: |
+          set -o pipefail
+          ssh prod "cd /opt/saif && docker compose exec -T worker npx tsx scripts/production-hold.ts $MODE" | tee out.txt
+          { echo "## Production hold: $MODE"; echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Evidence after the worker's next runs
+        if: inputs.mode == 'hold'
+        run: |
+          set -o pipefail
+          sleep 330   # daily-cycle runs every 5 minutes, publishing every minute
+          ssh prod "cd /opt/saif && docker compose exec -T worker npx tsx scripts/production-hold.ts status" | tee after.txt
+          { echo "## After the worker's next runs"; echo '```'; cat after.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

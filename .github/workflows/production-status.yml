@@ -132,6 +132,25 @@ jobs:
                  (array_agg(detail->>'applied' ORDER BY created_at DESC))[1] AS last_applied,
                  (array_agg(detail->>'overrides' ORDER BY created_at DESC))[1] AS last_overrides
           FROM audit_log WHERE action IN ('brand_permissions_applied','brand_entry_imported') AND created_at > now() - interval '2 days' GROUP BY 1;
+          \echo '== production hold (daily cycle, publishing)'
+          SELECT key, value, updated_at FROM app_settings WHERE key IN ('daily_cycle','publishing_paused','youtube_uploads_enabled') ORDER BY key;
+          SELECT cycle_date, status, trigger, started_at, finished_at, error FROM daily_cycles ORDER BY cycle_date DESC LIMIT 5;
+          \echo '   open agent tasks by kind'
+          SELECT kind, status, count(*) FROM agent_tasks WHERE status IN ('pending','ready','running','blocked','failed','awaiting_approval') GROUP BY 1,2 ORDER BY 1,2;
+          \echo '   post queue'
+          SELECT platform, status, count(*), min(scheduled_for) AS earliest FROM publish_jobs GROUP BY 1,2 ORDER BY 1,2;
+          \echo '   last worker runs of daily-cycle and publishing'
+          SELECT DISTINCT ON (context->>'job') context->>'job' AS job, created_at, message, context->'result' AS result
+          FROM system_logs WHERE service='worker' AND context->>'job' IN ('daily-cycle','publishing') ORDER BY context->>'job', created_at DESC;
+          \echo '== MCP connections (AI chats)'
+          SELECT c.client_name, g.scopes, g.created_at, g.last_used_at, g.revoked_at, g.id AS grant_id
+          FROM mcp_grants g JOIN mcp_clients c USING (client_id) ORDER BY g.created_at;
+          \echo '   tool calls per connection, last 3 days'
+          SELECT a.actor_service, c.client_name, a.detail->>'tool' AS tool, count(*) AS calls,
+                 count(*) FILTER (WHERE (a.detail->>'ok')::boolean IS NOT TRUE) AS failed, max(a.created_at) AS latest,
+                 (array_agg(a.detail->>'error' ORDER BY a.created_at DESC) FILTER (WHERE a.detail->>'error' IS NOT NULL))[1] AS last_error
+          FROM audit_log a LEFT JOIN mcp_grants g ON g.id::text = a.subject_id LEFT JOIN mcp_clients c ON c.client_id = g.client_id
+          WHERE a.action='mcp_tool_called' AND a.created_at > now() - interval '3 days' GROUP BY 1,2,3 ORDER BY 2,3;
           \echo '== backups'
           SQL
           ssh prod "ls -la /opt/saif/backups | tail -5" | tee -a status.txt
