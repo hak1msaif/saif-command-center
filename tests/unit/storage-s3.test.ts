@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keyFromUri, presign, s3Uri, signHeaders, storageFromEnv, uriEncode, type StorageConfig } from "../../src/storage/s3";
+import { keyFromUri, presign, s3Uri, signHeaders, storageFromEnv, uriEncode, type StorageConfig } from "../../src/storage/s3.ts";
 
 // AWS's published Signature Version 4 examples (S3 docs: "Authenticating Requests ... Examples").
 const aws: StorageConfig = {
