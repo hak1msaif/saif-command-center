@@ -31,7 +31,9 @@ export class OpenAICompatibleProvider implements AgentProvider {
           // Grok picks its own reasoning depth; OpenAI takes the effort set on the agent's version.
           ...(this.name === "openai" && req.effort ? { reasoning: { effort: req.effort } } : {}),
           // xAI's built-in web and X search, run on xAI's side within this one call.
-          ...(this.name === "xai" && req.liveSearch ? { tools: [{ type: "web_search" }, { type: "x_search" }] as unknown as OpenAI.Responses.Tool[] } : {}),
+          // max_turns caps the server-side search rounds in this request (xAI parameter; one daily research run once read ~145k
+          // tokens of results per call and then broke its JSON).
+          ...(this.name === "xai" && req.liveSearch ? { tools: [{ type: "web_search" }, { type: "x_search" }] as unknown as OpenAI.Responses.Tool[], max_turns: XAI_SEARCH_TURNS } : {}),
         },
         { timeout: req.timeoutMs },
       );
@@ -54,15 +56,31 @@ export class OpenAICompatibleProvider implements AgentProvider {
     const refusal = parts.find((p) => p.type === "refusal");
     if (refusal && refusal.type === "refusal") throw new ProviderError(`${label} declined this request`, "fatal", usage);
     // Grok marks citations inline with <grok type="render_inline_citation" ... /> tags; the links are in the answer itself.
-    const text = (res.output_text || parts.flatMap((p) => (p.type === "output_text" ? [p.text] : [])).join("")).replace(/\s*<grok\b[^>]*\/>/g, "");
-    let output: unknown;
-    try {
-      output = JSON.parse(text);
-    } catch {
-      throw new ProviderError(`${label}'s answer wasn't valid JSON`, "retry", usage);
-    }
+    const text = res.output_text || parts.flatMap((p) => (p.type === "output_text" ? [p.text] : [])).join("");
+    const output = parseModelJson(text);
+    if (output === undefined) throw new ProviderError(`${label}'s answer wasn't valid JSON`, "retry", usage);
     return { output, stopReason: res.status ?? "completed", ...usage };
   }
+}
+
+/** Most server-side search rounds Grok may take in one request. */
+export const XAI_SEARCH_TURNS = 3;
+
+/**
+ * Reads the JSON answer. Grok can wrap it in a ```json fence, add inline citation tags (<grok .../> or <grok ...>..</grok>)
+ * or a sentence around it; those are removed and the outermost {...} is tried. Returns undefined when nothing parses.
+ */
+export function parseModelJson(raw: string): unknown {
+  const text = raw.replace(/\s*<grok\b[^>]*\/>/g, "").replace(/\s*<grok\b[^>]*>[\s\S]*?<\/grok>/g, "").trim();
+  const tries = [text];
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  if (fence?.[1]) tries.push(fence[1].trim());
+  const a = text.indexOf("{"), b = text.lastIndexOf("}");
+  if (a >= 0 && b > a) tries.push(text.slice(a, b + 1));
+  for (const t of tries) {
+    try { return JSON.parse(t); } catch { /* next */ }
+  }
+  return undefined;
 }
 
 /** Sorts SDK errors into retry / blocked / fatal. Messages never include the key. */

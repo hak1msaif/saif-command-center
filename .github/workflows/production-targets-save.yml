@@ -1,0 +1,35 @@
+# Saves the production targets for the owner (same as "Approve these targets" in Settings), with a note in the audit log. Manual only.
+# targets: "min-max/variants/youtubeLongPerWeek", e.g. "4-6/3/1"; note: who confirmed them and where.
+name: Production targets save
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'Targets, e.g. "4-6/3/1" (originals per day min-max / variants per original / long YouTube videos per week)'
+        required: true
+      note:
+        description: 'Who confirmed them and where'
+        required: true
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+      TARGETS: ${{ inputs.targets }}
+      NOTE: ${{ inputs.note }}
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Save
+        run: |
+          set -o pipefail
+          printf '%s\n%s\n' "$TARGETS" "$NOTE" | ssh prod "cd /opt/saif && docker compose exec -T worker npx tsx scripts/targets-save.ts" | tee out.txt
+          { echo '## Production targets saved'; echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

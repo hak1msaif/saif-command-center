@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OpenAICompatibleProvider } from "../../src/agents/providers/openai.ts";
+import { OpenAICompatibleProvider, parseModelJson, XAI_SEARCH_TURNS } from "../../src/agents/providers/openai.ts";
 
 // The requests the worker sends to OpenAI and xAI, checked offline with a stand-in fetch.
 describe("OpenAI and xAI provider", () => {
@@ -47,6 +47,7 @@ describe("OpenAI and xAI provider", () => {
     }) as unknown as typeof fetch);
     const r = await p.complete({ ...req, model: "grok-4.7", liveSearch: true });
     expect(body!.tools).toEqual([{ type: "web_search" }, { type: "x_search" }]);
+    expect(body!.max_turns).toBe(XAI_SEARCH_TURNS);
     expect(r.output).toEqual({ ok: "Site is x.com." });
     expect(r.costUsd).toBeCloseTo(0.0312, 6);
     // OpenAI never gets the xAI tools, even if asked.
@@ -54,6 +55,14 @@ describe("OpenAI and xAI provider", () => {
     const o = new OpenAICompatibleProvider("openai", "k", (async (_u: string, init: RequestInit) => { openaiBody = JSON.parse(String(init.body)); return reply(response('{"ok":1}', "gpt-6.3-astra")); }) as unknown as typeof fetch);
     await o.complete({ ...req, liveSearch: true });
     expect(openaiBody!.tools).toBeUndefined();
+  });
+
+  it("reads JSON wrapped in a fence, citation tags or a sentence; gives up on real garbage", () => {
+    expect(parseModelJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
+    expect(parseModelJson('Here you go: {"a":"x <grok type=\\"c\\">[1]</grok>"} hope it helps')).toEqual({ a: "x" });
+    expect(parseModelJson('{"a":2}')).toEqual({ a: 2 });
+    expect(parseModelJson('{"a": [1, 2')).toBeUndefined();
+    expect(parseModelJson("no json here")).toBeUndefined();
   });
 
   it("no quota blocks the task; a rate limit retries; a refusal is final", async () => {
