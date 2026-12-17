@@ -12,6 +12,8 @@ export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.readonly",
   "https://www.googleapis.com/auth/yt-analytics.readonly",
 ];
+/** Asked for only when the owner turns on posting. */
+export const GOOGLE_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
 const DATA_API = "https://www.googleapis.com/youtube/v3";
 const ANALYTICS_API = "https://youtubeanalytics.googleapis.com/v2/reports";
 export const MAX_VIDEO_IDS = 50;
@@ -48,12 +50,12 @@ export interface GoogleAuthConfig {
   fetchImpl?: FetchLike;
 }
 
-export function googleAuthorizeUrl(cfg: Pick<GoogleAuthConfig, "clientId" | "redirectUri">, verifier: string, state = makeState()): { url: string; state: string } {
+export function googleAuthorizeUrl(cfg: Pick<GoogleAuthConfig, "clientId" | "redirectUri">, verifier: string, state = makeState(), publish = false): { url: string; state: string } {
   const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   u.searchParams.set("client_id", cfg.clientId);
   u.searchParams.set("redirect_uri", cfg.redirectUri);
   u.searchParams.set("response_type", "code");
-  u.searchParams.set("scope", GOOGLE_SCOPES.join(" "));
+  u.searchParams.set("scope", [...GOOGLE_SCOPES, ...(publish ? [GOOGLE_UPLOAD_SCOPE] : [])].join(" "));
   u.searchParams.set("access_type", "offline");
   u.searchParams.set("prompt", "consent"); // always return a refresh token
   u.searchParams.set("include_granted_scopes", "true");

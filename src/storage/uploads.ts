@@ -27,12 +27,17 @@ export const FILE_TYPES: Record<string, string> = {
 };
 export const ACCEPT = Object.keys(FILE_TYPES).map((e) => `.${e}`).join(",");
 
+/** What a file is for: footage of one take, or the finished edit of the whole video (what gets published). */
+export type Purpose = "take_footage" | "final_edit";
+/** Finished edits are published as they are, so only video containers the platforms take. */
+export const FINAL_EDIT_TYPES = ["mp4", "mov"];
+
 export class UploadError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 
 export interface UploadRow {
-  id: string; master_content_id: string; take_id: string; object_key: string; s3_upload_id: string; file_name: string;
+  id: string; master_content_id: string; take_id: string | null; purpose: Purpose; object_key: string; s3_upload_id: string; file_name: string;
   mime_type: string; bytes: string; part_size: string; part_count: number; status: string; asset_id: string | null;
   sha256_claimed: string | null; verify_status: string; created_by: string | null;
 }
@@ -77,24 +82,46 @@ async function openTake(db: Db, code: string, takeId: string, lock = false) {
   return r as { mc_id: string; master_code: string; take_id: string; take_name: string; asset_id: string | null };
 }
 
-export interface StartInput { code: string; takeId: string; fileName: string; bytes: number; modifiedMs?: number | null }
+interface Target { mc_id: string; master_code: string; take_id: string | null; label: string; asset_id: string | null }
+
+/** The content item, if its finished edit may still be uploaded: tracked and not yet published. */
+async function openFinalEdit(db: Db, code: string, lock = false): Promise<Target> {
+  const r = (await db.query(
+    `SELECT mc.id AS mc_id, mc.master_code,
+            (mc.lifecycle_state IS NULL OR mc.lifecycle_state < 'published') AS open,
+            (SELECT a.id FROM creative_assets a WHERE a.master_content_id = mc.id AND a.kind = 'final_master' ORDER BY a.version DESC LIMIT 1) AS asset_id
+       FROM master_contents mc WHERE mc.master_code = $1 ${lock ? "FOR UPDATE OF mc" : ""}`, [code])).rows[0];
+  if (!r) throw new UploadError("Content not found", 404);
+  if (!r.open) throw new UploadError("This video is already published, so its edit can't change", 409);
+  return { mc_id: r.mc_id, master_code: r.master_code, take_id: null, label: "Final edit", asset_id: r.asset_id };
+}
+
+async function openTarget(db: Db, code: string, purpose: Purpose, takeId: string | null, lock = false): Promise<Target> {
+  if (purpose === "final_edit") return openFinalEdit(db, code, lock);
+  const t = await openTake(db, code, String(takeId ?? ""), lock);
+  return { mc_id: t.mc_id, master_code: t.master_code, take_id: t.take_id, label: `Take "${t.take_name}"`, asset_id: t.asset_id };
+}
+
+export interface StartInput { code: string; takeId?: string | null; purpose?: Purpose; fileName: string; bytes: number; modifiedMs?: number | null }
 
 /** Opens an upload, or returns the unfinished one for the same file on the same take so it carries on where it stopped. */
 export async function startUpload(pool: pg.Pool, s3: StorageClient, userId: string, i: StartInput) {
   const fileName = String(i.fileName ?? "").trim().slice(0, 255);
   const ext = fileName.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "";
   const mime = FILE_TYPES[ext];
+  const purpose: Purpose = i.purpose === "final_edit" ? "final_edit" : "take_footage";
+  if (purpose === "final_edit" && !FINAL_EDIT_TYPES.includes(ext)) throw new UploadError("A finished edit must be an MP4 or MOV file");
   if (!fileName || !mime) throw new UploadError(`Only ${Object.keys(FILE_TYPES).map((e) => e.toUpperCase()).join(", ")} files can be uploaded`);
   const bytes = Number(i.bytes);
   if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new UploadError("The file is empty");
   if (bytes > MAX_BYTES) throw new UploadError("Files over 50 GB can't be uploaded");
   const modified = Number.isSafeInteger(Number(i.modifiedMs)) ? Number(i.modifiedMs) : null;
-  const t = await openTake(pool, i.code, i.takeId);
+  const t = await openTarget(pool, i.code, purpose, i.takeId ?? null);
 
   const prior = (await pool.query(
-    `SELECT * FROM media_uploads WHERE take_id = $1 AND status = 'uploading' AND file_name = $2 AND bytes = $3
-        AND file_modified_ms IS NOT DISTINCT FROM $4 AND created_by = $5 AND created_at > now() - interval '6 days'
-      ORDER BY created_at DESC LIMIT 1`, [t.take_id, fileName, bytes, modified, userId])).rows[0] as UploadRow | undefined;
+    `SELECT * FROM media_uploads WHERE master_content_id = $1 AND purpose = $6 AND take_id IS NOT DISTINCT FROM $7 AND status = 'uploading'
+        AND file_name = $2 AND bytes = $3 AND file_modified_ms IS NOT DISTINCT FROM $4 AND created_by = $5 AND created_at > now() - interval '6 days'
+      ORDER BY created_at DESC LIMIT 1`, [t.mc_id, fileName, bytes, modified, userId, purpose, t.take_id])).rows[0] as UploadRow | undefined;
   if (prior) {
     const parts = await s3.listParts(prior.object_key, prior.s3_upload_id, true);
     if (parts) {
@@ -105,14 +132,15 @@ export async function startUpload(pool: pg.Pool, s3: StorageClient, userId: stri
   }
 
   const id = randomUUID();
-  const key = `${s3.cfg.prefix}raw/${t.master_code}/${id}/${safeName(fileName)}`;
+  const key = `${s3.cfg.prefix}${purpose === "final_edit" ? "edits" : "raw"}/${t.master_code}/${id}/${safeName(fileName)}`;
   const uploadId = await s3.createMultipart(key, mime, true);
   const partCount = Math.max(1, Math.ceil(bytes / PART_SIZE));
   const row = (await pool.query(
-    `INSERT INTO media_uploads (id, master_content_id, take_id, object_key, s3_upload_id, file_name, file_modified_ms, mime_type, bytes, part_size, part_count, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
-    [id, t.mc_id, t.take_id, key, uploadId, fileName, modified, mime, bytes, PART_SIZE, partCount, userId])).rows[0] as UploadRow;
-  await audit(pool, userId, "footage_upload_started", t.mc_id, { take: t.take_name, upload_id: id, file: fileName, bytes });
+    `INSERT INTO media_uploads (id, master_content_id, take_id, purpose, object_key, s3_upload_id, file_name, file_modified_ms, mime_type, bytes, part_size, part_count, created_by)
+     VALUES ($1, $2, $3, $13, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+    [id, t.mc_id, t.take_id, key, uploadId, fileName, modified, mime, bytes, PART_SIZE, partCount, userId, purpose])).rows[0] as UploadRow;
+  await audit(pool, userId, purpose === "final_edit" ? "final_edit_upload_started" : "footage_upload_started", t.mc_id,
+    { ...(t.take_id ? { take: t.label } : {}), upload_id: id, file: fileName, bytes });
   return { upload: view(row), doneParts: [] as number[], resumed: false };
 }
 
@@ -153,7 +181,7 @@ export async function completeUpload(pool: pg.Pool, s3: StorageClient, userId: s
     const u = await ownUpload(c, id, userId, true);
     if (u.status === "completed") return { assetId: u.asset_id!, already: true };
     if (u.status !== "uploading") throw new UploadError("This upload was cancelled", 409);
-    const t = await openTake(c, code, u.take_id, true);
+    const t = await openTarget(c, code, u.purpose, u.take_id, true);
     if (t.mc_id !== u.master_content_id) throw new UploadError("Upload not found", 404);
 
     const parts = await s3.listParts(u.object_key, u.s3_upload_id, true);
@@ -171,16 +199,18 @@ export async function completeUpload(pool: pg.Pool, s3: StorageClient, userId: s
     if (!head) throw new UploadError("The bucket no longer has this upload; start it again", 409);
     if (head.size !== Number(u.bytes)) throw new UploadError(`Stored size ${head.size} doesn't match the file (${u.bytes} bytes)`, 409);
 
+    const kind = u.purpose === "final_edit" ? "final_master" : "raw_footage";
     const asset = (await c.query(
       `INSERT INTO creative_assets (master_content_id, kind, version, storage_uri, mime_type, bytes, uploaded_by, notes)
-       VALUES ($1, 'raw_footage', (SELECT coalesce(max(version), 0) + 1 FROM creative_assets WHERE master_content_id = $1 AND kind = 'raw_footage'),
+       VALUES ($1, $7::asset_kind, (SELECT coalesce(max(version), 0) + 1 FROM creative_assets WHERE master_content_id = $1 AND kind = $7::asset_kind),
                $2, $3, $4, $5, $6) RETURNING id, version`,
       [u.master_content_id, `s3://${s3.cfg.bucket}/${u.object_key}`, u.mime_type, u.bytes, userId,
-        `Take "${t.take_name}", uploaded (${u.file_name}); SHA-256 not checked yet`])).rows[0];
-    await c.query("UPDATE takes SET asset_id = $2 WHERE id = $1", [u.take_id, asset.id]);
+        `${t.label}, uploaded (${u.file_name}); SHA-256 not checked yet`, kind])).rows[0];
+    if (u.take_id) await c.query("UPDATE takes SET asset_id = $2 WHERE id = $1", [u.take_id, asset.id]);
     await c.query(`UPDATE media_uploads SET status = 'completed', completed_at = now(), asset_id = $2, sha256_claimed = $3 WHERE id = $1`, [u.id, asset.id, claimed]);
-    await audit(c, userId, t.asset_id ? "take_footage_replaced" : "take_footage_uploaded", u.master_content_id,
-      { take: t.take_name, upload_id: u.id, asset_id: asset.id, version: asset.version, file: u.file_name, bytes: Number(u.bytes), sha256_claimed: claimed, previous_asset_id: t.asset_id });
+    const action = u.purpose === "final_edit" ? "final_edit_uploaded" : t.asset_id ? "take_footage_replaced" : "take_footage_uploaded";
+    await audit(c, userId, action, u.master_content_id,
+      { ...(u.take_id ? { take: t.label } : {}), upload_id: u.id, asset_id: asset.id, version: asset.version, file: u.file_name, bytes: Number(u.bytes), sha256_claimed: claimed, previous_asset_id: t.asset_id });
     return { assetId: asset.id as string, already: false };
   });
 }
@@ -257,8 +287,8 @@ export async function verifyUploads(pool: pg.Pool, s3: StorageClient, o: { maxBy
     await inTx(pool, async (c) => {
       await c.query("UPDATE media_uploads SET verify_status = $2, verified_at = now(), verify_error = $3 WHERE id = $1",
         [u.id, missing ? "missing" : "mismatch", missing ? "File not in the bucket" : `Stored file hashes to ${hash}`]);
-      const unlinked = (await c.query("UPDATE takes SET asset_id = NULL WHERE id = $1 AND asset_id = $2 RETURNING name", [u.take_id, u.asset_id])).rows[0];
-      await audit(c, null, "take_footage_rejected", u.master_content_id,
+      const unlinked = u.take_id ? (await c.query("UPDATE takes SET asset_id = NULL WHERE id = $1 AND asset_id = $2 RETURNING name", [u.take_id, u.asset_id])).rows[0] : null;
+      await audit(c, null, u.purpose === "final_edit" ? "final_edit_rejected" : "take_footage_rejected", u.master_content_id,
         { upload_id: u.id, asset_id: u.asset_id, file: u.file_name, reason: missing ? "missing" : "sha256_mismatch", sha256_claimed: u.sha256_claimed, sha256_stored: hash, take_unlinked: !!unlinked });
     });
   }
@@ -279,8 +309,10 @@ export async function storageHousekeeping(pool: pg.Pool, s3: StorageClient, now 
     aborted++;
   }
   // Unfinished uploads the database doesn't know about (e.g. a crash between opening one and saving it).
-  for (const m of await s3.listMultipartUploads("raw/")) {
-    if (m.initiated < cutoff) { await s3.abortMultipart(m.key, m.uploadId, true).catch(() => {}); aborted++; }
+  for (const prefix of ["raw/", "edits/"]) {
+    for (const m of await s3.listMultipartUploads(prefix)) {
+      if (m.initiated < cutoff) { await s3.abortMultipart(m.key, m.uploadId, true).catch(() => {}); aborted++; }
+    }
   }
   let backupsDeleted = 0;
   const backupCutoff = new Date(now.getTime() - 30 * 86400_000);

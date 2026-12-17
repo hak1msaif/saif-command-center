@@ -1,7 +1,7 @@
 /**
  * Long-running sync worker (the "worker" service in deploy/compose.prod.yml).
  * Jobs run one at a time on fixed cadences; a Postgres advisory lock prevents two workers running the same job.
- * Each run is recorded in system_logs (summaries only, never tokens). This worker only READS platform data; it never publishes.
+ * Each run is recorded in system_logs (summaries only, never tokens). Platform syncs only READ; the publishing job posts only owner-approved, hash-bound posts.
  *
  *   instagram  hourly: newest 50 media, insights for newest 25   | daily: newest 200, insights for 100
  *              daily catalog: every post (thumbnail URL refresh + like/comment counts), ~1 call per 50 posts
@@ -11,6 +11,7 @@
  *   studio     outbox every 2 min, polling fallback every 15 min; only when STUDIO_BASE_URL + STUDIO_OUTBOUND_SECRET are set
  *   storage    every 5 min: read finished footage uploads back from the bucket and check their SHA-256; daily: cancel uploads
  *              left unfinished for 7 days and delete database backup copies older than 30 days (only when SPACES_KEY is set)
+ *   publishing every minute: posts the owner approved (exact version), Instagram / TikTok / YouTube; stops when paused
  *   cycle      every 5 min: starts the daily production cycle at the owner's start time (New York) and moves it forward
  *              (research -> plan -> briefs -> script drafts waiting in the Decision Center); it never publishes
  *   agents     own loop every 5 s while tasks are queued, one lane per provider so Claude, ChatGPT and Grok answer in parallel
@@ -34,6 +35,8 @@ import { drainOutbox, reconcileJobs } from "../src/studio/outbox.ts";
 import { StorageClient, storageFromEnv } from "../src/storage/s3.ts";
 import { storageHousekeeping, verifyUploads } from "../src/storage/uploads.ts";
 import { runDailyCycle } from "../src/cycle/daily.ts";
+import { platformDeps } from "../src/publishing/deps.ts";
+import { runPublishing } from "../src/publishing/queue.ts";
 import { agentHousekeeping, hasAgentWork, readyProviders, runAgentTasks } from "../src/agents/runner.ts";
 import { AnthropicProvider } from "../src/agents/providers/anthropic.ts";
 import { OpenAICompatibleProvider } from "../src/agents/providers/openai.ts";
@@ -153,6 +156,18 @@ const JOBS: Job[] = [
   // was missed. Skipped until Studio is configured.
   { name: "studio:outbox", everyMin: 2, lockId: 7601, run: (db) => { const c = studioFromEnv(); return c ? drainOutbox(db, c, { limit: 20 }) : null; } },
   { name: "daily-cycle", everyMin: 5, lockId: 7951, run: (_db, now) => runDailyCycle(pool, now) },
+  // Approved posts: start what's due, check what the platforms are processing. Never runs while publishing is paused.
+  { name: "publishing", everyMin: 1, lockId: 8001, run: (_db, now) => {
+    const c = storageFromEnv();
+    if (!c) return null;
+    return runPublishing(pool, platformDeps({
+      s3: new StorageClient(c),
+      instagram: env.INSTAGRAM_ACCESS_TOKEN ? { token: env.INSTAGRAM_ACCESS_TOKEN, igUserId: env.INSTAGRAM_USER_ID || "17841404198468552", appSecret: env.META_APP_SECRET || undefined } : null,
+      tokenKey: key, tokenKeyId: keyId,
+      tiktok: { clientKey: env.TIKTOK_CLIENT_KEY ?? "", clientSecret: env.TIKTOK_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/tiktok/callback` },
+      google: { clientId: env.GOOGLE_OAUTH_CLIENT_ID ?? "", clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET ?? "", redirectUri: `${SITE}/api/auth/google/callback` },
+    }), now);
+  } },
   { name: "storage:verify", everyMin: 5, lockId: 7901, run: () => { const c = storageFromEnv(); return c ? verifyUploads(pool, new StorageClient(c)) : null; } },
   { name: "storage:housekeeping", everyMin: 24 * 60, lockId: 7902, run: (_db, now) => { const c = storageFromEnv(); return c ? storageHousekeeping(pool, new StorageClient(c), now) : null; } },
   { name: "studio:reconcile", everyMin: 15, lockId: 7602, run: (db) => { const c = studioFromEnv(); return c ? reconcileJobs(db, c, { limit: 10 }) : null; } },

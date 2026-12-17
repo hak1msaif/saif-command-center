@@ -27,8 +27,9 @@ export function googleConfig() {
   return { clientId, clientSecret, redirectUri: redirectUri("google") };
 }
 
-export function authorizeUrl(p: Provider, verifier: string): { url: string; state: string } | null {
-  if (p === "tiktok") { const c = tiktokConfig(); return c ? tiktokAuthorizeUrl(c, verifier) : null; }
+/** `publish` adds the posting permission (TikTok video.publish, YouTube upload). */
+export function authorizeUrl(p: Provider, verifier: string, publish = false): { url: string; state: string } | null {
+  if (p === "tiktok") { const c = tiktokConfig(); return c ? tiktokAuthorizeUrl(c, verifier, undefined, publish) : null; }
   const c = googleConfig();
-  return c ? googleAuthorizeUrl(c, verifier) : null;
+  return c ? googleAuthorizeUrl(c, verifier, undefined, publish) : null;
 }

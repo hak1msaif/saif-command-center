@@ -1,4 +1,6 @@
-import { RefreshCw, Link2, ChevronDown } from "lucide-react";
+import { RefreshCw, Link2, ChevronDown, Send } from "lucide-react";
+import { TIKTOK_PUBLISH_SCOPE } from "../../../../src/connectors/tiktok";
+import { GOOGLE_UPLOAD_SCOPE } from "../../../../src/connectors/youtube";
 import { googleConfig, redirectUri, tiktokConfig } from "../../../lib/oauth";
 import { requireUser } from "../../../lib/session";
 import { accountConnections, jobStatuses, jobHealth, cadenceText, quotaWindows, CONN_LABEL, CONN_TONE, JOB_HEALTH_LABEL, JOB_HEALTH_TONE, PROVIDER_JOBS, type AccountConnection, type JobStatus } from "../../../lib/data/integrations";
@@ -135,6 +137,11 @@ function AccountCard({ c, owner, oauthReady }: { c: AccountConnection; owner: bo
         {owner && oauth && (oauthReady
           ? <a href={`/api/auth/${oauth}/start`} className={buttonCls(c.state === "auth_expired" || c.state === "disconnected" ? "primary" : "ghost")}><Link2 className="size-3.5" /> Reconnect</a>
           : <span className="text-xs text-warn">App keys not set on the server</span>)}
+        {owner && oauth && oauthReady && c.providers.length > 0 && (c.platform === "tiktok" || c.platform === "youtube") && (
+          scopes.includes(c.platform === "tiktok" ? TIKTOK_PUBLISH_SCOPE : GOOGLE_UPLOAD_SCOPE)
+            ? <Badge tone="good" className="self-center" title="This sign-in includes permission to post">Posting allowed</Badge>
+            : <a href={`/api/auth/${oauth}/start?publish=1`} className={buttonCls("secondary")} title="Sign in again and grant permission to post. Nothing is posted without your approval of each post."><Send className="size-3.5" /> Allow posting</a>
+        )}
         {c.platform === "instagram" && <span className="self-center text-2xs text-faint">Instagram uses a server-managed token; reconnecting is done in Meta settings.</span>}
       </div>
       <details className="group mt-4 rounded-lg border border-line bg-sidebar">

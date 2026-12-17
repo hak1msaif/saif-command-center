@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpen, Bot, Tags, CheckCheck, FlaskConical, GitCompare, History, MessageSquare, OctagonAlert, ScrollText } from "lucide-react";
+import { BookOpen, Bot, Tags, CheckCheck, FlaskConical, GitCompare, History, MessageSquare, OctagonAlert, ScrollText, Send } from "lucide-react";
 import { recentDecisions, scriptsToReview, founderView, type ScriptReview } from "../../../lib/data/founder";
 import { currentUser } from "../../../lib/session";
 import { fmtDate, fmtDuration } from "../../../lib/format";
@@ -39,6 +39,7 @@ export default async function DecisionsPage({ searchParams }: { searchParams: SP
     { id: "brand", label: "Brand Knowledge", n: brandDrafts, icon: <BookOpen className="size-4" /> },
     { id: "experiments", label: "Experiments", n: inbox.experiments.length, icon: <FlaskConical className="size-4" /> },
     { id: "reels", label: "Reels to classify", n: inbox.reelsToClassify, icon: <Tags className="size-4" /> },
+    { id: "posts", label: "Posts", n: inbox.postsToApprove + inbox.postsToCheck, icon: <Send className="size-4" /> },
     { id: "lifecycle", label: "Edits and publishing", n: other.length, icon: <GitCompare className="size-4" /> },
   ];
   const total = kinds.reduce((n, k) => n + k.n, 0);
@@ -148,6 +149,18 @@ export default async function DecisionsPage({ searchParams }: { searchParams: SP
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm">{inbox.reelsToClassify} Reel{inbox.reelsToClassify === 1 ? "" : "s"} waiting</p>
             <Link href="/trials#classify" className={buttonCls("secondary")}>Classify in Trial Lab</Link>
+          </div>
+        )}
+      </Card>
+
+      <Card>
+        <div id="posts" />
+        <CardHeader title={<span className="flex items-center gap-2"><Send className="size-4" /> Posts</span>}
+          subtitle="Each post goes out only after you approve its exact file, caption, time and settings." />
+        {inbox.postsToApprove + inbox.postsToCheck === 0 ? <p className="mt-2 text-sm text-muted">No post is waiting on you.</p> : (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm">{[inbox.postsToApprove ? `${inbox.postsToApprove} waiting for approval` : null, inbox.postsToCheck ? `${inbox.postsToCheck} need a check` : null].filter(Boolean).join(" · ")}</p>
+            <Link href="/publishing" className={buttonCls("secondary")}>Open the Publishing Queue</Link>
           </div>
         )}
       </Card>

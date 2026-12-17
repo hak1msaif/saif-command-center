@@ -129,6 +129,30 @@ describe("content lifecycle", () => {
     expect(await state(long)).toBe("repurpose_or_archived");
   });
 
+  it("lets a short-form original skip trials only when it never entered them (0018)", async () => {
+    const id = await newContent("short_form");
+    const v = await addScript(id, 1, "skip");
+    await approve(id, "script_version", v.id, v.content_sha256);
+    await addFootage(id);
+    const fa = await finalAsset(id);
+    await approve(id, "final_asset", fa.id, fa.sha);
+    await move(id, "final_edit_approved");
+    await approve(id, "main_distribution", id, "h");
+    await move(id, "main_publication_approved");                                  // straight past the trial steps
+    expect(await state(id)).toBe("main_publication_approved");
+
+    const withExp = await newContent("short_form");
+    const v2 = await addScript(withExp, 1, "exp");
+    await approve(withExp, "script_version", v2.id, v2.content_sha256);
+    await addFootage(withExp);
+    const fa2 = await finalAsset(withExp);
+    await approve(withExp, "final_asset", fa2.id, fa2.sha);
+    await move(withExp, "final_edit_approved");
+    await db.query("INSERT INTO trial_experiments (master_content_id, experiment_code, tested_variable) VALUES ($1, 'EXP-T-1', 'hook')", [withExp]);
+    await approve(withExp, "main_distribution", withExp, "h");
+    await expectDbError(move(withExp, "main_publication_approved"), /trial_experiment/);
+  });
+
   it("keeps script versions and approvals permanent", async () => {
     const id = await newContent();
     const v = await addScript(id, 1, "keep");
