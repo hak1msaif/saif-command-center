@@ -19,6 +19,7 @@ import { db } from "../../../lib/db";
 import { getCycleSettings } from "../../../../src/cycle/daily";
 import { setting } from "../../../../src/publishing/queue";
 import { Notice } from "../../../components/ui";
+import { aiCost } from "../../../lib/data/aiCost";
 
 export const metadata = { title: "Home" };
 
@@ -37,6 +38,8 @@ export default async function FounderPage() {
     currentUser(), decisionInbox(), productionProgress(), breakoutRadar(72), followerKpis(week),
     getCycleSettings(db()), setting(db(), "publishing_paused"),
   ]);
+  const cost = await aiCost();
+  const providerName: Record<string, string> = { openai: "ChatGPT", anthropic: "Claude", xai: "Grok" };
   const cycleOn = cycle.settings.enabled;
   const publishingPaused = paused === true;
   const first = user?.displayName?.split(" ")[0] ?? "";
@@ -80,6 +83,19 @@ export default async function FounderPage() {
             <p className="num mt-0.5 text-xl font-semibold">{fmtNum(b.value)}</p>
             <p className="truncate text-2xs text-faint">{b.observedAt ? `Observed ${fmtDate(b.observedAt, true)}` : "Not observed yet"}</p>
           </div>
+        ))}
+      </Link>
+
+      <Link href="/agents" className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-line bg-card px-3 py-2.5 text-xs transition-colors hover:border-line-2" aria-label="AI spend: open the War Room">
+        <span className="font-medium text-ink">AI spend</span>
+        <span className="text-muted">Today <span className="num font-semibold text-ink">{`$${cost.today.toFixed(2)}`}</span></span>
+        <span className="text-muted">This month <span className="num font-semibold text-ink">{`$${cost.month.toFixed(2)}`}</span></span>
+        {cost.byProvider.map((p) => (
+          <span key={p.provider} className="text-muted" title={`${p.calls} model calls this month. The worker stops this provider at $${cost.capPerProvider} a month.`}>
+            {providerName[p.provider] ?? p.provider}{" "}
+            <span className={cx("num font-semibold", p.month >= 0.8 * cost.capPerProvider ? "text-warn" : "text-ink")}>{`$${p.month.toFixed(2)}`}</span>
+            <span className="text-faint">{` of $${cost.capPerProvider}`}</span>
+          </span>
         ))}
       </Link>
 
