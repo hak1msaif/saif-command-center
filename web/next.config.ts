@@ -43,6 +43,8 @@ const config: NextConfig = {
   async headers() {
     return [
       { source: "/((?!oauth/).*)", headers: securityHeaders },
+      // The phone-alert service worker is always fetched fresh.
+      { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }, { key: "Content-Type", value: "application/javascript; charset=utf-8" }] },
       // The consent page sends the browser back to the AI app that asked (Claude or ChatGPT) after the owner decides.
       { source: "/oauth/:path*", headers: securityHeaders.map((h) => h.key !== "Content-Security-Policy" ? h
         : { ...h, value: h.value.replace("form-action 'self'", "form-action 'self' https://claude.ai https://chatgpt.com http://localhost:* http://127.0.0.1:*") }) },

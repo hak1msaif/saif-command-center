@@ -16,5 +16,5 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!login|about|privacy|terms|healthz|api/auth|api/studio/events|api/mcp|api/oauth|\\.well-known|_next/static|_next/image|favicon.ico|tiktok[A-Za-z0-9]+\\.txt).*)"],
+  matcher: ["/((?!login|about|privacy|terms|healthz|api/auth|api/studio/events|api/mcp|api/oauth|\\.well-known|_next/static|_next/image|favicon.ico|sw\\.js|manifest\\.webmanifest|icons/|tiktok[A-Za-z0-9]+\\.txt).*)"],
 };

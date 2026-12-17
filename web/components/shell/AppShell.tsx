@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BarChart3, BookOpen, Bot, Calendar, ChevronsLeft, ChevronsRight, Clapperboard, Columns3, DollarSign, FileText, FlaskConical, Gauge, Gavel, History, House,
+  BarChart3, Bell, BookOpen, Bot, Calendar, ChevronsLeft, ChevronsRight, Clapperboard, Columns3, DollarSign, FileText, FlaskConical, Gauge, Gavel, History, House,
   Layers, Library, LogOut, Menu, Plug, Radar, ScrollText, Search, Send, Settings, ShieldCheck, Sparkles, Sunrise, TrendingUp, Users, Video, Wand2, X,
 } from "lucide-react";
 import { PlatformIcon } from "../platform";
@@ -13,7 +13,7 @@ const ICONS: Record<string, ReactNode> = {
   gauge: <Gauge />, sunrise: <Sunrise />, layers: <Layers />, users: <Users />, trending: <TrendingUp />, library: <Library />, flask: <FlaskConical />,
   calendar: <Calendar />, columns: <Columns3 />, sparkles: <Sparkles />, radar: <Radar />, clapper: <Clapperboard />, wand: <Wand2 />, send: <Send />, file: <FileText />,
   plug: <Plug />, video: <Video />, shield: <ShieldCheck />, settings: <Settings />, chart: <BarChart3 />, home: <House />, gavel: <Gavel />,
-  scroll: <ScrollText />, book: <BookOpen />, bot: <Bot />, dollar: <DollarSign />, history: <History />,
+  scroll: <ScrollText />, book: <BookOpen />, bot: <Bot />, dollar: <DollarSign />, history: <History />, bell: <Bell />,
   instagram: <PlatformIcon platform="instagram" colored={false} />, tiktok: <PlatformIcon platform="tiktok" colored={false} />, youtube: <PlatformIcon platform="youtube" colored={false} />,
 };
 

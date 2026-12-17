@@ -221,6 +221,10 @@ jobs:
                  left(regexp_replace(coalesce(pa.caption,''),'\s+',' ','g'),50) AS a_caption, c.signals
           FROM creative_match_candidates c JOIN publications pa ON pa.id=c.pub_a JOIN publications pb ON pb.id=c.pub_b
           WHERE c.status='pending' ORDER BY c.score DESC LIMIT 12;
+          \echo '== alerts (notifications)'
+          SELECT CASE WHEN to_regclass('public.notifications') IS NULL THEN 'not migrated yet' ELSE 'migrated' END AS state;
+          SELECT created_at, kind, severity, delivery, left(title, 70) AS title, pushed_at, push_result FROM notifications ORDER BY created_at DESC LIMIT 20;
+          SELECT label, created_at, last_ok_at, failures, left(coalesce(last_error, ''), 80) AS last_error FROM push_subscriptions ORDER BY created_at;
           \echo '== MCP connections (AI chats)'
           SELECT c.client_name, g.scopes, g.created_at, g.last_used_at, g.revoked_at, g.id AS grant_id
           FROM mcp_grants g JOIN mcp_clients c USING (client_id) ORDER BY g.created_at;
