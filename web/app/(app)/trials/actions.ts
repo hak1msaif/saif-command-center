@@ -32,7 +32,7 @@ export async function createExperiment(form: FormData): Promise<void> {
       if (!o) { await client.query("ROLLBACK"); redirect("/trials?error=original_not_found#experiments"); }
       originalId = o.id;
     }
-    const mc = (await client.query("INSERT INTO master_contents (working_title, created_by) VALUES ($1, $2) RETURNING id, master_code", [title, user.id])).rows[0];
+    const mc = (await client.query("INSERT INTO master_contents (working_title, created_by, origin) VALUES ($1, $2, 'experiment') RETURNING id, master_code", [title, user.id])).rows[0];
     const year = new Date().getUTCFullYear();
     const seq = (await client.query("SELECT count(*)::int + 1 AS n FROM trial_experiments WHERE experiment_code LIKE $1", [`EXP-${year}-%`])).rows[0].n;
     code = `EXP-${year}-${String(seq).padStart(4, "0")}`;

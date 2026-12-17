@@ -13,8 +13,15 @@ import { PriorityBadge, StateBadge } from "../../../components/production";
 import { VideoTile } from "../../../components/video";
 import { PlatformIcon } from "../../../components/platform";
 import type { ContentCard } from "../../../lib/data/production";
+import { getCtx } from "../../../lib/context";
+import { followerKpis } from "../../../lib/data/overview";
+import { db } from "../../../lib/db";
+import { getCycleSettings } from "../../../../src/cycle/daily";
+import { setting } from "../../../../src/publishing/queue";
+import { Notice } from "../../../components/ui";
+import { aiCost } from "../../../lib/data/aiCost";
 
-export const metadata = { title: "Founder Dashboard" };
+export const metadata = { title: "Home" };
 
 const WHO = Object.fromEntries(ASSIGNEES);
 const dayLabel = (ymd: string, today: string) => {
@@ -24,11 +31,17 @@ const dayLabel = (ymd: string, today: string) => {
 
 export default async function FounderPage() {
   const since72h = new Date(Date.now() - 72 * 3_600_000);
-  const [f, scripts, pubs, trials, user, inbox, progress, radar] = await Promise.all([
+  const week = await getCtx({ range: "7d", platform: "", compare: "1" });
+  const [f, scripts, pubs, trials, user, inbox, progress, radar, followers, cycle, paused] = await Promise.all([
     founderView(), scriptsToReview(), publishedLastWeek(),
     contentLibrary({ kind: "trial", start: since72h, end: new Date(), sort: "published", limit: 6 }),
-    currentUser(), decisionInbox(), productionProgress(), breakoutRadar(72),
+    currentUser(), decisionInbox(), productionProgress(), breakoutRadar(72), followerKpis(week),
+    getCycleSettings(db()), setting(db(), "publishing_paused"),
   ]);
+  const cost = await aiCost();
+  const providerName: Record<string, string> = { openai: "ChatGPT", anthropic: "Claude", xai: "Grok" };
+  const cycleOn = cycle.settings.enabled;
+  const publishingPaused = paused === true;
   const first = user?.displayName?.split(" ")[0] ?? "";
   const others = inbox.agentResults.length + inbox.chatDrafts.length + inbox.brand.reduce((n, b) => n + b.drafts, 0) + inbox.experiments.length + inbox.reelsToClassify + inbox.postsToApprove + inbox.postsToCheck;
   const decisions = scripts.length + f.needsYou.filter((c) => c.state !== "script_ready_for_review").length + others;
@@ -51,6 +64,40 @@ export default async function FounderPage() {
       <PageHeader title={`${greet}${first ? `, ${first}` : ""}`}
         subtitle={new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "America/New_York" })}
         actions={<><ButtonLink href="/recording" variant="primary"><Video className="size-4" /> Recording queue</ButtonLink><ButtonLink href="/decisions"><Gavel className="size-4" /> Decision Center</ButtonLink></>} />
+
+      {!cycleOn && publishingPaused ? (
+        <Notice tone="info">Production is on hold: the daily creative cycle is off and publishing is paused. Syncs, monitoring and backups keep running. Only you can release it, on the Daily Briefing (daily cycle) and the Publishing Queue (publishing).</Notice>
+      ) : (cycleOn || !publishingPaused) && (
+        <Notice tone="warn">Production is live: {[cycleOn && "the daily creative cycle is on", !publishingPaused && "approved posts can publish"].filter(Boolean).join(" and ")}.</Notice>
+      )}
+
+      <Link href="/analytics" className="grid grid-cols-2 gap-3 rounded-xl border border-line bg-card p-3 transition-colors hover:border-line-2 sm:grid-cols-4" aria-label="Followers: open Analytics">
+        <div className="min-w-0">
+          <p className="text-xs text-muted">Followers, all platforms</p>
+          <p className="num mt-0.5 text-xl font-semibold">{fmtNum(followers.combined)}</p>
+          <p className="truncate text-2xs text-faint" title={followers.netHow}>{followers.netGrowth === null ? "7-day change not observed yet" : `${followers.netGrowth >= 0 ? "+" : ""}${fmtNum(followers.netGrowth)} in 7 days`} · sum of accounts, not unique people</p>
+        </div>
+        {followers.byPlatform.map((b) => (
+          <div key={b.platform} className="min-w-0">
+            <p className="flex items-center gap-1.5 text-xs text-muted"><PlatformIcon platform={b.platform} className="size-3.5" />{PLATFORM_LABEL[b.platform]}</p>
+            <p className="num mt-0.5 text-xl font-semibold">{fmtNum(b.value)}</p>
+            <p className="truncate text-2xs text-faint">{b.observedAt ? `Observed ${fmtDate(b.observedAt, true)}` : "Not observed yet"}</p>
+          </div>
+        ))}
+      </Link>
+
+      <Link href="/agents" className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-line bg-card px-3 py-2.5 text-xs transition-colors hover:border-line-2" aria-label="AI spend: open the War Room">
+        <span className="font-medium text-ink">AI spend</span>
+        <span className="text-muted">Today <span className="num font-semibold text-ink">{`$${cost.today.toFixed(2)}`}</span></span>
+        <span className="text-muted">This month <span className="num font-semibold text-ink">{`$${cost.month.toFixed(2)}`}</span></span>
+        {cost.byProvider.map((p) => (
+          <span key={p.provider} className="text-muted" title={`${p.calls} model calls this month. The worker stops this provider at $${cost.capPerProvider} a month.`}>
+            {providerName[p.provider] ?? p.provider}{" "}
+            <span className={cx("num font-semibold", p.month >= 0.8 * cost.capPerProvider ? "text-warn" : "text-ink")}>{`$${p.month.toFixed(2)}`}</span>
+            <span className="text-faint">{` of $${cost.capPerProvider}`}</span>
+          </span>
+        ))}
+      </Link>
 
       {f.behind.length > 0 && (
         <Card className="border-warn/40">

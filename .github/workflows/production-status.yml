@@ -179,6 +179,32 @@ jobs:
           SELECT context->>'job' AS job, count(*) FILTER (WHERE message='job done') AS done, count(*) FILTER (WHERE message='job failed') AS failed,
                  min(created_at) AS first, max(created_at) AS last
           FROM system_logs WHERE service='worker' AND created_at > now() - interval '7 days' AND context ? 'job' GROUP BY 1 ORDER BY 1;
+          \echo '== War Room connectivity'
+          \echo '   agents (enabled, approved active version, model, budget)'
+          SELECT a.slug, a.provider, a.is_enabled, v.version AS active_version, v.model, v.daily_budget_usd, (v.approval_id IS NOT NULL) AS approved
+          FROM ai_agents a LEFT JOIN ai_agent_versions v ON v.id = a.active_version_id ORDER BY a.slug;
+          \echo '   tasks per agent and status, last 7 days'
+          SELECT a.slug, t.status, count(*) AS tasks, round(sum(t.cost_usd), 4) AS cost_usd, max(t.updated_at) AS latest
+          FROM agent_tasks t JOIN ai_agents a ON a.id = t.agent_id WHERE t.created_at > now() - interval '7 days' GROUP BY 1,2 ORDER BY 1,2;
+          \echo '   model calls per agent, last 7 days (agent_runs)'
+          SELECT a.slug, r.model, r.status, count(*) AS calls, sum(r.input_tokens) AS in_tok, sum(r.output_tokens) AS out_tok, round(sum(r.cost_usd), 4) AS cost_usd,
+                 max(r.created_at) AS latest, (array_agg(left(r.error, 140) ORDER BY r.created_at DESC) FILTER (WHERE r.error IS NOT NULL))[1] AS last_error
+          FROM agent_runs r JOIN ai_agents a ON a.id = r.agent_id WHERE r.created_at > now() - interval '7 days' GROUP BY 1,2,3 ORDER BY 1,2,3;
+          \echo '   spend per provider this month'
+          SELECT a.provider, round(sum(r.cost_usd), 4) AS cost_usd, count(*) AS calls FROM agent_runs r JOIN ai_agents a ON a.id = r.agent_id
+          WHERE r.created_at >= date_trunc('month', now()) GROUP BY 1 ORDER BY 1;
+          \echo '   conversations (last 10)'
+          SELECT th.created_at, left(th.title, 60) AS title, th.is_test,
+                 (SELECT count(*) FROM agent_messages m WHERE m.thread_id = th.id) AS messages,
+                 (SELECT count(*) FROM agent_tasks t WHERE t.thread_id = th.id) AS tasks,
+                 (SELECT count(*) FROM agent_tasks t WHERE t.thread_id = th.id AND t.status = 'failed') AS failed,
+                 (SELECT string_agg(DISTINCT a.slug, ',') FROM agent_tasks t JOIN ai_agents a ON a.id = t.agent_id WHERE t.thread_id = th.id AND t.status IN ('completed','awaiting_approval')) AS answered_by
+          FROM agent_threads th ORDER BY th.created_at DESC LIMIT 10;
+          \echo '   failed tasks, last 7 days'
+          SELECT t.task_code, a.slug, t.kind, t.attempts, t.updated_at, left(t.last_error, 160) AS last_error
+          FROM agent_tasks t JOIN ai_agents a ON a.id = t.agent_id WHERE t.status = 'failed' AND t.created_at > now() - interval '7 days' ORDER BY t.updated_at DESC LIMIT 15;
+          \echo '== creative matching'
+          SELECT CASE WHEN to_regclass('public.creative_match_candidates') IS NULL THEN 'not migrated yet' ELSE 'migrated' END AS state;
           \echo '== MCP connections (AI chats)'
           SELECT c.client_name, g.scopes, g.created_at, g.last_used_at, g.revoked_at, g.id AS grant_id
           FROM mcp_grants g JOIN mcp_clients c USING (client_id) ORDER BY g.created_at;

@@ -3,11 +3,11 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BarChart3, BookOpen, Bot, Calendar, ChevronDown, ChevronsLeft, ChevronsRight, Clapperboard, Columns3, DollarSign, FileText, FlaskConical, Gauge, Gavel, History, House,
+  BarChart3, BookOpen, Bot, Calendar, ChevronsLeft, ChevronsRight, Clapperboard, Columns3, DollarSign, FileText, FlaskConical, Gauge, Gavel, History, House,
   Layers, Library, LogOut, Menu, Plug, Radar, ScrollText, Search, Send, Settings, ShieldCheck, Sparkles, Sunrise, TrendingUp, Users, Video, Wand2, X,
 } from "lucide-react";
 import { PlatformIcon } from "../platform";
-import { NAV } from "./nav";
+import { MOBILE_TABS, NAV, NAV_PAGES } from "./nav";
 
 const ICONS: Record<string, ReactNode> = {
   gauge: <Gauge />, sunrise: <Sunrise />, layers: <Layers />, users: <Users />, trending: <TrendingUp />, library: <Library />, flask: <FlaskConical />,
@@ -58,75 +58,66 @@ export function AppShell({ children, user, roleRank, initialCollapsed, lastSync,
   const active = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
   // Longest-prefix match so /analytics/instagram doesn't also light up /analytics.
   const activeHref = useMemo(() => {
-    const all = NAV.flatMap((g) => g.items).filter((i) => !i.soon && active(i.href));
+    const all = NAV_PAGES.filter((i) => !i.soon && active(i.href));
     return all.sort((a, b) => b.href.length - a.href.length)[0]?.href;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
+  // The destination holding the current page (its pages show under it in the sidebar).
+  const activeGroup = useMemo(() => NAV.find((g) => g.href === activeHref || g.items.some((i) => i.href === activeHref))?.label, [activeHref]);
 
-  // Department folding (progressive disclosure). Remembered per browser; the department holding the current page always shows.
-  const [folded, setFolded] = useState<Set<string>>(() => new Set(NAV.filter((g) => g.folded).map((g) => g.label)));
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("saif_nav_folded");
-      if (saved) setFolded(new Set(JSON.parse(saved) as string[]));
-    } catch { /* keep defaults */ }
-  }, []);
-  const toggleGroup = (label: string) => setFolded((prev) => {
-    const next = new Set(prev);
-    if (next.has(label)) next.delete(label); else next.add(label);
-    try { localStorage.setItem("saif_nav_folded", JSON.stringify([...next])); } catch { /* private mode */ }
-    return next;
-  });
+  const iconOf = (name: string) => <span className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">{ICONS[name]}</span>;
+  const allowed = (min?: "viewer" | "admin" | "owner") => !min || roleRank >= RANK[min];
 
-  const nav = (isMobile: boolean) => (
-    <nav aria-label="Main" className="flex-1 space-y-2 overflow-y-auto overflow-x-hidden px-2 py-2.5 scroll-area">
-      {NAV.map((g) => {
-        const wide = !collapsed || isMobile;
-        const holdsActive = g.items.some((i) => i.href === activeHref);
-        const open = !wide || holdsActive || !folded.has(g.label);
-        return (
-        <div key={g.label}>
-          {wide ? (
-            <button type="button" onClick={() => toggleGroup(g.label)} aria-expanded={open} disabled={holdsActive}
-              className="flex w-full items-center justify-between rounded px-2 pb-1 text-2xs font-semibold uppercase tracking-wider text-faint hover:text-muted disabled:cursor-default disabled:hover:text-faint">
-              {g.label}
-              {!holdsActive && <ChevronDown aria-hidden className={`size-3 transition-transform ${open ? "" : "-rotate-90"}`} />}
-            </button>
-          ) : <div className="mx-2 mb-1 border-t border-line" aria-hidden />}
-          {open && <ul className="space-y-0.5">
-            {g.items.filter((i) => !i.min || roleRank >= RANK[i.min]).map((i) => {
-              const isActive = i.href === activeHref;
-              const iconEl = <span className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">{ICONS[i.icon]}</span>;
-              const showLabel = !collapsed || isMobile;
-              if (i.soon) {
+  const nav = (isMobile: boolean) => {
+    const wide = !collapsed || isMobile;
+    const group = (g: (typeof NAV)[number]) => {
+      const here = g.label === activeGroup;
+      const pages = g.items.filter((i) => allowed(i.min));
+      return (
+        <li key={g.label}>
+          <Link href={g.href} title={wide ? undefined : g.label} aria-current={here && activeHref === g.href ? "page" : undefined}
+            className={`group relative flex items-center gap-2.5 rounded-md px-2 py-[7px] text-[13.5px] transition-colors ${here ? "bg-white/[0.06] font-medium text-ink" : "text-muted hover:bg-white/[0.04] hover:text-ink"}`}>
+            {here && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" aria-hidden />}
+            {iconOf(g.icon)}
+            {wide && <span className="truncate">{g.label}</span>}
+            {wide && g.label === "Settings" && dqOpen > 0 && <span className="num ml-auto rounded bg-warn/15 px-1.5 text-[10px] font-semibold text-warn" title="Open data-quality issues">{dqOpen}</span>}
+          </Link>
+          {here && wide && pages.length > 1 && (
+            <ul className="mb-1 ml-[18px] mt-0.5 space-y-0.5 border-l border-line pl-2" aria-label={`${g.label} pages`}>
+              {pages.map((i) => {
+                if (i.soon) {
+                  return (
+                    <li key={i.href}>
+                      <span aria-disabled="true" title={`${i.label}: in development, not available yet`} className="flex cursor-not-allowed items-center gap-2 rounded-md px-2 py-[4px] text-[12.5px] text-faint/70">
+                        <span className="truncate">{i.label}</span><span className="ml-auto rounded bg-white/5 px-1 text-[10px] uppercase tracking-wide">Soon</span>
+                      </span>
+                    </li>
+                  );
+                }
+                const on = i.href === activeHref;
                 return (
                   <li key={i.href}>
-                    <span aria-disabled="true" title={`${i.label}: in development, not available yet`}
-                      className="flex cursor-not-allowed items-center gap-2.5 rounded-md px-2 py-[5px] text-[13px] text-faint/70">
-                      {iconEl}
-                      {showLabel && <><span className="truncate">{i.label}</span><span className="ml-auto rounded bg-white/5 px-1 text-[10px] uppercase tracking-wide">Soon</span></>}
-                    </span>
+                    <Link href={i.href} aria-current={on ? "page" : undefined}
+                      className={`flex items-center gap-2 rounded-md px-2 py-[4px] text-[12.5px] transition-colors ${on ? "font-medium text-ink" : "text-muted hover:text-ink"}`}>
+                      <span className="truncate">{i.label}</span>
+                      {i.href === "/data-quality" && dqOpen > 0 && <span className="num ml-auto rounded bg-warn/15 px-1.5 text-[10px] font-semibold text-warn">{dqOpen}</span>}
+                    </Link>
                   </li>
                 );
-              }
-              return (
-                <li key={i.href}>
-                  <Link href={i.href} title={showLabel ? undefined : i.label} aria-current={isActive ? "page" : undefined}
-                    className={`group relative flex items-center gap-2.5 rounded-md px-2 py-[5px] text-[13px] transition-colors ${isActive ? "bg-white/[0.06] font-medium text-ink" : "text-muted hover:bg-white/[0.04] hover:text-ink"}`}>
-                    {isActive && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" aria-hidden />}
-                    {iconEl}
-                    {showLabel && <span className="truncate">{i.label}</span>}
-                    {showLabel && i.href === "/data-quality" && dqOpen > 0 && <span className="num ml-auto rounded bg-warn/15 px-1.5 text-[10px] font-semibold text-warn">{dqOpen}</span>}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>}
-        </div>
-        );
-      })}
-    </nav>
-  );
+              })}
+            </ul>
+          )}
+        </li>
+      );
+    };
+    return (
+      <nav aria-label="Main" className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden px-2 py-2.5 scroll-area">
+        <ul className="space-y-0.5">{NAV.filter((g) => !g.bottom && allowed(g.min)).map(group)}</ul>
+        <div className="min-h-4 flex-1" />
+        <ul className="space-y-0.5 border-t border-line pt-2">{NAV.filter((g) => g.bottom && allowed(g.min)).map(group)}</ul>
+      </nav>
+    );
+  };
 
   const brand = (isMobile: boolean) => (
     <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line px-3">
@@ -179,10 +170,27 @@ export function AppShell({ children, user, roleRank, initialCollapsed, lastSync,
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onMenu={() => setMobileOpen(true)} lastSync={lastSync} ctx={ctx} health={syncHealth} />
-        <main id="main" className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8">
+        <main id="main" className="min-w-0 flex-1 px-4 pb-24 pt-5 sm:px-6 lg:px-8 lg:pb-5">
           <div className="mx-auto w-full max-w-[1600px]">{children}</div>
         </main>
       </div>
+      <nav aria-label="Quick" className="fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-sidebar/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+        {MOBILE_TABS.map((t) => {
+          // Record lights up on the recording page; Production lights up for the rest of its destination.
+          const on = t.href === "/recording" ? activeHref === "/recording"
+            : NAV.find((g) => g.href === t.href)?.label === activeGroup && activeHref !== "/recording";
+          return (
+            <Link key={t.href} href={t.href} aria-current={on ? "page" : undefined}
+              className={`flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium ${on ? "text-ink" : "text-faint hover:text-muted"}`}>
+              <span className={`flex size-5 items-center justify-center [&>svg]:size-5 ${on ? "text-accent" : ""}`}>{ICONS[t.icon]}</span>{t.label}
+            </Link>
+          );
+        })}
+        <button type="button" onClick={() => setMobileOpen(true)} aria-label="More: open the full menu"
+          className="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium text-faint hover:text-muted">
+          <Menu className="size-5" />More
+        </button>
+      </nav>
     </div>
   );
 }

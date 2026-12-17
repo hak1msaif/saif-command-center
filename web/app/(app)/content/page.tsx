@@ -2,7 +2,7 @@ import Link from "next/link";
 import { getCtx, ctxQuery, PLATFORMS, type Platform } from "../../../lib/context";
 import { SORTS, type SortKey, contentLibrary, pillars } from "../../../lib/data/content";
 import { PLATFORM_LABEL } from "../../../lib/format";
-import { PageHeader } from "../../../components/ui";
+import { ButtonLink, PageHeader } from "../../../components/ui";
 import { LibraryClient, type LibItem } from "./LibraryClient";
 
 export const metadata = { title: "Content Library" };
@@ -36,7 +36,7 @@ export default async function ContentPage({ searchParams }: { searchParams: SP }
   const exportHref = `/content/export${ctxQuery(ctx, { ...base, view: undefined })}`;
   return (
     <div>
-      <PageHeader title="Content Library"
+      <PageHeader title="Content Library" actions={<ButtonLink href="/content/matches">Match across platforms</ButtonLink>}
         subtitle={<>{total.toLocaleString("en-US")} {total === 1 ? "publication" : "publications"} · published {ctx.label.toLowerCase()}{ctx.platform ? ` · ${PLATFORM_LABEL[ctx.platform]}` : ""}
           {ctx.range !== "lifetime" && <> · <Link className="text-muted underline decoration-line-2 underline-offset-2 hover:text-ink" href={`/content${ctxQuery({ ...ctx, range: "lifetime", from: undefined, to: undefined }, base)}`}>show all time</Link></>}</>} />
       <LibraryClient

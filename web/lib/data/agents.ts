@@ -75,7 +75,7 @@ export async function taskCounts(): Promise<Record<TaskView, number>> {
 export async function draftableContent(): Promise<Array<{ code: string; title: string; state: string | null }>> {
   return (await db().query(
     `SELECT master_code AS code, working_title AS title, lifecycle_state::text AS state FROM master_contents
-     WHERE lifecycle_state IS NULL OR lifecycle_state IN ('idea_submitted','research_underway','research_complete','brief_assigned','script_requested','script_in_progress','script_ready_for_review','script_revisions_requested')
+     WHERE origin <> 'historical_match' AND (lifecycle_state IS NULL OR lifecycle_state IN ('idea_submitted','research_underway','research_complete','brief_assigned','script_requested','script_in_progress','script_ready_for_review','script_revisions_requested'))
      ORDER BY updated_at DESC LIMIT 100`)).rows;
 }
 

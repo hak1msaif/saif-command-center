@@ -5,6 +5,7 @@ import { AGE_BUCKETS, recommend } from "../metrics/trials.ts";
 import { BREAKOUT_MIN_VIEWS, BREAKOUT_RATIO, MIN_PEERS, breakoutRadar } from "../metrics/breakouts.ts";
 import { productionProgress } from "../metrics/targets.ts";
 import { competitorTable, topCompetitorPosts } from "../competitors/tracking.ts";
+import { listCandidates, matchingSummary } from "../matching/candidates.ts";
 
 /**
  * Read-only analytics for AI chats (MCP). Same rules as the dashboard: only valid observations (not rejected, not
@@ -522,11 +523,31 @@ export async function breakouts(db: Db, o: { hours?: number }) {
 export async function productionTargets(db: Db) {
   const p = await productionProgress(db);
   return {
-    targets: { ...p.targets, set_by_owner: p.saved },
+    targets: { ...p.targets, set_by_owner: p.saved, approved_at: iso(p.savedAt) },
+    status: p.saved ? "Approved by Hakim in Settings." : "Not approved: these are the built-in suggestions. Hakim approves or edits them in Settings, Production targets.",
     counting: "Published posts the platforms report, by New York calendar day. Instagram Reels count once the owner has classified them as original or Trial Reel; " +
-      "unclassified ones are listed separately. YouTube has no Shorts flag, so videos over 3 minutes count as long-form.",
+      "unclassified ones are listed separately. YouTube has no Shorts flag, so videos over 3 minutes count as long-form. " +
+      "uploads counts every video post on every platform; uniqueCreatives counts the creatives behind them (posts linked to one master count once). " +
+      "Until cross-platform matches are reviewed, an unlinked post counts as its own creative, so uniqueCreatives is an upper bound.",
     today: p.today, days: p.days, youtube_long_form_last_7_days: p.week.youtubeLong,
     last_sync: Object.fromEntries(Object.entries(p.lastSync).map(([k, v]) => [k, iso(v)])),
+  };
+}
+
+// ---------------------------------------------------------------- get_creative_matches
+
+export async function creativeMatches(db: Db, o: { status?: "pending" | "confirmed" | "rejected"; confidence?: "high" | "medium" | "low"; limit?: number }) {
+  const sum = await matchingSummary(db);
+  const list = await listCandidates(db, { status: o.status ?? "pending", confidence: o.confidence ?? "all", perPage: clampInt(o.limit, 1, 50, 20) });
+  return {
+    method: "One master creative per real video; each platform post keeps its own id, metrics, classification and URL. Candidate pairs are scored from caption similarity, publish timing (within 7 days), duration and a thumbnail fingerprint (64-bit dHash). Captions and timing alone are never enough for high confidence. Audio fingerprints are not used yet. Nothing is linked until Hakim confirms a pair. unique_upper_bound counts an unlinked post as its own creative.",
+    platforms: sum.platforms, totals: sum.totals, candidates: sum.candidates,
+    listed: list.rows.map((r) => ({
+      relation: r.relation, score: r.score, confidence: r.confidence, status: r.status, signals: r.signals,
+      a: { platform: r.a.platform, published_at: r.a.publishedAt, permalink: r.a.permalink, caption: r.a.caption?.slice(0, 160) ?? null, master: r.a.master },
+      b: { platform: r.b.platform, published_at: r.b.publishedAt, permalink: r.b.permalink, caption: r.b.caption?.slice(0, 160) ?? null, master: r.b.master },
+    })),
+    listed_of: list.total,
   };
 }
 

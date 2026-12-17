@@ -16,6 +16,9 @@ RUN cd web && npx next build \
 FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+# ffmpeg/ffprobe (Debian package, free): thumbnail fingerprints and video durations for creative matching, and later
+# frame/audio extraction for video intelligence. Runs only inside the worker's jobs.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 # Tooling: tsx runs src/ and scripts/ directly (npm run db:migrate, owner:set, sync:*).
 COPY --from=build /app/package.json /app/package-lock.json /app/tsconfig.json ./
 COPY --from=build /app/node_modules ./node_modules
