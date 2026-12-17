@@ -100,7 +100,7 @@ export async function contentByCode(code: string) {
        FROM recording_sessions r LEFT JOIN scripts s ON s.id = r.script_id WHERE r.master_content_id = $1 ORDER BY r.started_at DESC`, [mc.id]),
     db().query(
       `SELECT k.id, k.name, k.kind, k.preferred, k.notes, k.asset_id AS "assetId", k.recording_session_id AS "sessionId", k.created_at AS at,
-              a.bytes, a.mime_type AS mime, a.storage_uri AS "storageUri", a.sha256, a.version AS "assetVersion"
+              a.bytes, a.mime_type AS mime, a.storage_uri AS "storageUri", a.sha256, a.version AS "assetVersion", a.purged_at AS "purgedAt"
        FROM takes k LEFT JOIN creative_assets a ON a.id = k.asset_id WHERE k.master_content_id = $1 ORDER BY k.created_at`, [mc.id]),
     db().query(
       `SELECT p.id, p.platform::text AS platform, p.caption, p.title, p.permalink, p.published_at AS "publishedAt", p.thumbnail_url AS "thumbnailUrl", p.is_trial_reel AS "isTrialReel"
