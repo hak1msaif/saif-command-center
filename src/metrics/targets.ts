@@ -30,6 +30,7 @@ export function parseTargets(v: Record<string, unknown>): { ok: true; targets: P
   return { ok: true, targets: { originalsPerDayMin: min, originalsPerDayMax: max, variantsPerOriginal: variants, youtubeLongPerWeek: yt } };
 }
 
+/** saved = the owner approved these numbers (pressed Save/Approve in Settings); otherwise the defaults are only suggestions. */
 export async function getTargets(db: Db): Promise<{ targets: ProductionTargets; saved: boolean; updatedAt: Date | null }> {
   const r = (await db.query("SELECT value, updated_at FROM app_settings WHERE key = 'production_targets'")).rows[0];
   if (!r) return { targets: DEFAULT_TARGETS, saved: false, updatedAt: null };
@@ -56,22 +57,28 @@ export interface DayCount {
   tiktok: number;
   youtubeShort: number;
   youtubeLong: number;
+  /** Every video post on every platform that day (each upload counts). */
+  uploads: number;
+  /** Distinct creatives behind those uploads: posts linked to the same master count once; an unlinked post counts as its
+   *  own creative, so this is an upper bound until cross-platform matches are reviewed. */
+  uniqueCreatives: number;
 }
 
 export interface Progress {
-  targets: ProductionTargets; saved: boolean; today: string; days: DayCount[];
+  targets: ProductionTargets; saved: boolean; savedAt: Date | null; today: string; days: DayCount[];
   week: { from: string; youtubeLong: number };
   lastSync: Partial<Record<"instagram" | "tiktok" | "youtube", Date | null>>;
 }
 
 /** Counts per New York day for the last `days` days (today last), plus long-form YouTube for the 7 days ending today. */
 export async function productionProgress(db: Db, now = new Date(), days = 7): Promise<Progress> {
-  const { targets, saved } = await getTargets(db);
+  const { targets, saved, updatedAt } = await getTargets(db);
   const rows = (await db.query(
     `WITH d AS (
        SELECT generate_series(($1::timestamptz AT TIME ZONE '${TZ}')::date - ($2::int - 1), ($1::timestamptz AT TIME ZONE '${TZ}')::date, interval '1 day')::date AS day),
      p AS (
        SELECT p.platform::text AS platform, p.media_kind::text AS kind, p.reel_class::text AS cls, p.duration_ms,
+              COALESCE(p.master_content_id::text, p.id::text) AS creative,
               (p.published_at AT TIME ZONE '${TZ}')::date AS day
        FROM publications p JOIN social_accounts a ON a.id = p.social_account_id
        WHERE a.is_owned AND p.deleted_on_platform_at IS NULL AND p.published_at IS NOT NULL
@@ -82,14 +89,16 @@ export async function productionProgress(db: Db, now = new Date(), days = 7): Pr
        count(p.*) FILTER (WHERE p.platform = 'instagram' AND p.kind = 'reel' AND p.cls = 'unclassified')::int AS "igUnclassified",
        count(p.*) FILTER (WHERE p.platform = 'tiktok')::int AS tiktok,
        count(p.*) FILTER (WHERE p.platform = 'youtube' AND p.kind <> 'live' AND p.duration_ms <= ${LONG_FORM_MIN_MS})::int AS "youtubeShort",
-       count(p.*) FILTER (WHERE p.platform = 'youtube' AND p.kind <> 'live' AND p.duration_ms > ${LONG_FORM_MIN_MS})::int AS "youtubeLong"
+       count(p.*) FILTER (WHERE p.platform = 'youtube' AND p.kind <> 'live' AND p.duration_ms > ${LONG_FORM_MIN_MS})::int AS "youtubeLong",
+       count(p.*) FILTER (WHERE p.kind IN ('reel', 'video', 'short', 'long_form'))::int AS uploads,
+       count(DISTINCT p.creative) FILTER (WHERE p.kind IN ('reel', 'video', 'short', 'long_form'))::int AS "uniqueCreatives"
      FROM d LEFT JOIN p ON p.day = d.day GROUP BY d.day ORDER BY d.day`, [now, days])).rows as DayCount[];
   const last7 = rows.slice(-7);
   const sync = (await db.query(
     `SELECT a.platform::text AS platform, max(i.last_sync_at) AS at FROM platform_integrations i JOIN social_accounts a ON a.id = i.social_account_id
      WHERE a.is_owned GROUP BY a.platform`)).rows;
   return {
-    targets, saved, today: rows[rows.length - 1]!.day, days: rows,
+    targets, saved, savedAt: saved ? updatedAt : null, today: rows[rows.length - 1]!.day, days: rows,
     week: { from: last7[0]!.day, youtubeLong: last7.reduce((s, r) => s + r.youtubeLong, 0) },
     lastSync: Object.fromEntries(sync.map((r) => [r.platform, r.at])),
   };

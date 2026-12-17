@@ -16,7 +16,7 @@ const LABEL = { combined: "Combined (all platforms)", instagram: "Instagram", ti
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string; disconnected?: string; targets?: string; error?: string }> }) {
   const [user, { goals, saved }, sp] = await Promise.all([requireUser("viewer"), getGoals(), searchParams]);
   const owner = user.role === "owner";
-  const { targets, saved: targetsSaved } = await getTargets(db());
+  const { targets, saved: targetsSaved, updatedAt: targetsAt } = await getTargets(db());
   const chats = owner ? await listConnections(db()) : [];
   const mcpUrl = mcpEndpoints().resource;
   const input = "h-8 w-full rounded-lg border border-line bg-sidebar px-2 text-xs outline-none focus:border-accent disabled:opacity-60";
@@ -44,7 +44,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       </Card>
       <Card>
         <div id="targets" />
-        <CardHeader title="Production targets" subtitle={targetsSaved ? "Trial Lab and the Founder Dashboard measure published output against these. They never schedule or assign work." : "Not saved yet: the defaults below are in use."} />
+        <CardHeader title="Production targets" subtitle={targetsSaved
+          ? `Approved by you${targetsAt ? ` on ${new Date(targetsAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" })}` : ""}. Trial Lab and the Founder Dashboard measure published output against these. They never schedule or assign work.`
+          : "Not approved yet: these are suggested numbers, and every report marks them as unapproved. Check them, change any, then approve."} />
         <form action={saveTargetsAction} className="grid grid-cols-1 gap-3 sm:grid-cols-4">
           {([
             ["originalsPerDayMin", "Originals per day, fewest", targets.originalsPerDayMin, 50],
@@ -56,7 +58,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               <input name={k} type="number" min={0} max={max} step={1} required defaultValue={v} className={`${input} mt-1`} disabled={!owner} />
             </label>
           ))}
-          <div className="sm:col-span-4">{owner ? <button className={buttonCls("primary")}>Save targets</button> : <p className="text-xs text-muted">Only the owner can change targets.</p>}</div>
+          <div className="sm:col-span-4">{owner ? <button className={buttonCls("primary")}>{targetsSaved ? "Save targets" : "Approve these targets"}</button> : <p className="text-xs text-muted">Only the owner can change targets.</p>}</div>
         </form>
       </Card>
       {owner && (

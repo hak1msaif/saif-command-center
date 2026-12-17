@@ -175,7 +175,7 @@ export const dailyPlan: TaskHandler<PlanInput, DailyPlan> = {
     if (!Number.isInteger(count) || count < 1 || count > MAX_BRIEFS) throw fail("Bad brief count");
     const recent = (await db.query(
       `SELECT master_code AS code, working_title AS title, lifecycle_state::text AS state, to_char(created_at AT TIME ZONE '${TZ}', 'YYYY-MM-DD') AS created
-         FROM master_contents WHERE created_at > now() - interval '14 days' ORDER BY created_at DESC LIMIT 40`)).rows;
+         FROM master_contents WHERE origin <> 'historical_match' AND created_at > now() - interval '14 days' ORDER BY created_at DESC LIMIT 40`)).rows;
     return {
       title: `Daily plan for ${date}`, masterContentId: null,
       input: {
