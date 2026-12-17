@@ -22,6 +22,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     db().query("SELECT count(*)::int AS n FROM data_quality_issues WHERE resolved_at IS NULL"),
     jobStatuses(),
   ]);
+  const canAlerts = (RANK[user.role] ?? 0) >= RANK.admin!;
+  const alertsUnread = canAlerts ? (await db().query("SELECT count(*)::int AS n FROM notifications WHERE read_at IS NULL")).rows[0].n as number : null;
   // Worst health across collection jobs, so the top bar never shows "synced" while a job is failing, partial or stale.
   const health = jobs.length ? jobs.map((j) => jobHealth(j)).reduce((w, h) => (WORST.indexOf(h) > WORST.indexOf(w) ? h : w), "success" as JobHealth) : null;
   const staging = process.env.APP_ENV === "staging";
@@ -36,7 +38,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         user={{ displayName: user.displayName, role: user.role }} roleRank={RANK[user.role] ?? 0}
         initialCollapsed={jar.get("saif_nav")?.value === "c"} lastSync={sync.t ? new Date(sync.t).toISOString() : null}
         ctx={{ range: saved.range ?? "30d", platform: saved.platform ?? null, compare: saved.compare !== "0", from: saved.from, to: saved.to }}
-        signOut={signOut} dqOpen={dq.n} syncHealth={health}
+        signOut={signOut} dqOpen={dq.n} syncHealth={health} alertsUnread={alertsUnread}
       >
         {children}
       </AppShell>
