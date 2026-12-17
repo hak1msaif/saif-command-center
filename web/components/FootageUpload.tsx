@@ -41,7 +41,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * connection retries the part; closing the page and picking the same file again carries on from the parts already stored.
  * The file's SHA-256 is worked out here while it uploads, and the server checks the stored copy against it afterwards.
  */
-export function FootageUpload({ code, takeId, takeName, label = "Upload file" }: { code: string; takeId: string; takeName: string; label?: string }) {
+export function FootageUpload({ code, takeId = null, takeName, label = "Upload file", purpose = "take_footage" }:
+  { code: string; takeId?: string | null; takeName: string; label?: string; purpose?: "take_footage" | "final_edit" }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -77,7 +78,7 @@ export function FootageUpload({ code, takeId, takeName, label = "Upload file" }:
     setFile(f); setPhase("uploading"); setSent(0); setHashed(0); setNote(null);
     try {
       const start = await api<{ upload: { id: string; partSize: number; partCount: number }; doneParts: number[]; resumed: boolean }>(
-        "/api/uploads", { code, takeId, fileName: f.name, bytes: f.size, modifiedMs: f.lastModified });
+        "/api/uploads", { code, takeId, purpose, fileName: f.name, bytes: f.size, modifiedMs: f.lastModified });
       const { id, partSize, partCount } = start.upload;
       uploadId.current = id;
       const sizeOf = (n: number) => (n < partCount ? partSize : f.size - partSize * (partCount - 1));
@@ -156,7 +157,7 @@ export function FootageUpload({ code, takeId, takeName, label = "Upload file" }:
 
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <input ref={input} type="file" accept={ACCEPT} className="hidden" aria-label={`Footage file for ${takeName}`}
+      <input ref={input} type="file" accept={purpose === "final_edit" ? ".mp4,.mov" : ACCEPT} className="hidden" aria-label={purpose === "final_edit" ? `Finished edit for ${takeName}` : `Footage file for ${takeName}`}
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void run(f); }} />
       {!busy && phase !== "done" && (
         <button type="button" className={cx(buttonCls("secondary"), "self-start")} onClick={() => input.current?.click()}>

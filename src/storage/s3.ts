@@ -229,6 +229,15 @@ export class StorageClient {
     return res.status === 404 ? null : res;
   }
 
+  /** Bytes [start, end] (inclusive) of a stored file, for sending a video to a platform in chunks. */
+  async getRange(key: string, start: number, end: number, raw = false): Promise<Uint8Array> {
+    const res = await this.send({ method: "GET", key, raw, headers: { range: `bytes=${start}-${end}` } });
+    if (res.status === 404) throw new StorageError("File not in the bucket", 404, "NoSuchKey");
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.length !== end - start + 1) throw new StorageError(`Expected ${end - start + 1} bytes, got ${buf.length}`, res.status, null);
+    return buf;
+  }
+
   async deleteObject(key: string, raw = false): Promise<void> {
     await this.send({ method: "DELETE", key, raw });
   }

@@ -30,7 +30,7 @@ export default async function FounderPage() {
     currentUser(), decisionInbox(), productionProgress(), breakoutRadar(72),
   ]);
   const first = user?.displayName?.split(" ")[0] ?? "";
-  const others = inbox.agentResults.length + inbox.chatDrafts.length + inbox.brand.reduce((n, b) => n + b.drafts, 0) + inbox.experiments.length + inbox.reelsToClassify;
+  const others = inbox.agentResults.length + inbox.chatDrafts.length + inbox.brand.reduce((n, b) => n + b.drafts, 0) + inbox.experiments.length + inbox.reelsToClassify + inbox.postsToApprove + inbox.postsToCheck;
   const decisions = scripts.length + f.needsYou.filter((c) => c.state !== "script_ready_for_review").length + others;
   const pubTotal = pubs.reduce((s, p) => s + p.posts, 0);
   const pubTrials = pubs.reduce((s, p) => s + p.trials, 0);

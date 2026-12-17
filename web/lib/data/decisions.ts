@@ -10,9 +10,9 @@ export interface ExperimentPending { id: string; code: string; title: string; co
 
 /** Everything waiting on the owner that is decided outside the script and lifecycle gates: agent results, drafts from
  *  the connected AI chats, Brand Knowledge imports, Trial experiments with enough evidence to decide (every variant
- *  observed at least 24 hours after publishing) and new Reels to classify. Read-only. */
-export async function decisionInbox(): Promise<{ agentResults: TaskRow[]; chatDrafts: ChatDraft[]; brand: BrandPending[]; experiments: ExperimentPending[]; reelsToClassify: number }> {
-  const [tasks, chatDrafts, brand, experiments, reels] = await Promise.all([
+ *  observed at least 24 hours after publishing), new Reels to classify and posts waiting for approval or a check. Read-only. */
+export async function decisionInbox(): Promise<{ agentResults: TaskRow[]; chatDrafts: ChatDraft[]; brand: BrandPending[]; experiments: ExperimentPending[]; reelsToClassify: number; postsToApprove: number; postsToCheck: number }> {
+  const [tasks, chatDrafts, brand, experiments, reels, jobs] = await Promise.all([
     agentTasks("open"),
     pendingProposals(db()),
     db().query(
@@ -31,6 +31,9 @@ export async function decisionInbox(): Promise<{ agentResults: TaskRow[]; chatDr
       `SELECT count(*)::int AS n FROM publications p JOIN social_accounts a ON a.id = p.social_account_id
        WHERE a.is_owned AND p.platform = 'instagram' AND p.media_kind = 'reel' AND NOT p.is_trial_reel AND p.profile_grid_visible IS NULL
          AND p.deleted_on_platform_at IS NULL`),
+    db().query(
+      `SELECT count(*) FILTER (WHERE status = 'awaiting_approval')::int AS approve,
+              count(*) FILTER (WHERE status IN ('manual_required', 'failed'))::int AS "check" FROM publish_jobs`),
   ]);
   const ready: ExperimentPending[] = [];
   for (const e of experiments.rows) {
@@ -43,5 +46,7 @@ export async function decisionInbox(): Promise<{ agentResults: TaskRow[]; chatDr
     brand: brand.rows,
     experiments: ready,
     reelsToClassify: reels.rows[0].n,
+    postsToApprove: jobs.rows[0].approve,
+    postsToCheck: jobs.rows[0].check,
   };
 }

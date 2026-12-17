@@ -10,6 +10,8 @@ import { ApiError, DEFAULT_RETRY, fetchJson, type FetchLike, type RetryPolicy, s
 import { type TokenSet, makeState, tiktokCodeChallenge } from "./oauth.ts";
 
 export const TIKTOK_SCOPES = ["user.info.basic", "user.info.profile", "user.info.stats", "video.list"];
+/** Asked for only when the owner turns on posting (needs the Content Posting API product on the TikTok app). */
+export const TIKTOK_PUBLISH_SCOPE = "video.publish";
 const API = "https://open.tiktokapis.com";
 export const VIDEO_FIELDS = [
   "id", "create_time", "cover_image_url", "share_url", "video_description", "duration", "title",
@@ -60,11 +62,11 @@ export interface TikTokAuthConfig {
   fetchImpl?: FetchLike;
 }
 
-export function tiktokAuthorizeUrl(cfg: Pick<TikTokAuthConfig, "clientKey" | "redirectUri">, verifier: string, state = makeState()): { url: string; state: string } {
+export function tiktokAuthorizeUrl(cfg: Pick<TikTokAuthConfig, "clientKey" | "redirectUri">, verifier: string, state = makeState(), publish = false): { url: string; state: string } {
   const u = new URL("https://www.tiktok.com/v2/auth/authorize/");
   u.searchParams.set("client_key", cfg.clientKey);
   u.searchParams.set("response_type", "code");
-  u.searchParams.set("scope", TIKTOK_SCOPES.join(","));
+  u.searchParams.set("scope", [...TIKTOK_SCOPES, ...(publish ? [TIKTOK_PUBLISH_SCOPE] : [])].join(","));
   u.searchParams.set("redirect_uri", cfg.redirectUri);
   u.searchParams.set("state", state);
   u.searchParams.set("code_challenge", tiktokCodeChallenge(verifier));

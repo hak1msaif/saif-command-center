@@ -8,7 +8,7 @@ import {
   estimateSeconds, idx, parseScript, stateAllowed,
 } from "../../../../lib/production";
 import { PLATFORM_LABEL, fmtDate, fmtDuration } from "../../../../lib/format";
-import { Badge, Card, CardHeader, Notice, PageHeader, buttonCls, cx } from "../../../../components/ui";
+import { Badge, Card, CardHeader, Notice, PageHeader, buttonCls, cx, type Tone } from "../../../../components/ui";
 import { Field, PriorityBadge, StateBadge, areaCls, inputCls, isOverdue } from "../../../../components/production";
 import { addComment, addTake, decideScript, endRecording, linkTakeFootage, moveContent, resolveComment, setPreferredTake, startRecording, updateBrief } from "../actions";
 import { driveViewUrl } from "../../../../lib/drive";
@@ -17,6 +17,8 @@ import { FootageUpload } from "../../../../components/FootageUpload";
 import { studioConfigured, studioForContent, type StudioJobView, type StudioRenderView } from "../../../../lib/data/studio";
 import { approveStudioRender, cancelStudio, requestStudioChanges, revokeStudioApproval, sendToStudio } from "../actions";
 import { TEMPLATES } from "../../../../../src/studio/jobs";
+import { finalEdits, posts, type FinalEditView, type PostRow } from "../../../../lib/data/publishing";
+import { approveFinalEditAction, revokeFinalEditAction } from "../../publishing/actions";
 
 type Params = Promise<{ code: string }>;
 type SP = Promise<Record<string, string | undefined>>;
@@ -32,7 +34,7 @@ export default async function ContentRecordPage({ params, searchParams }: { para
   const sp = await searchParams;
   const [data, user, pillarList] = await Promise.all([contentByCode(code), currentUser(), pillars()]);
   if (!data) notFound();
-  const studio = await studioForContent(data.mc.id);
+  const [studio, finals, postList] = await Promise.all([studioForContent(data.mc.id), finalEdits(data.mc.id), posts({ code })]);
   const { mc, scripts, transitions, comments, sessions, takes, publications, approvals } = data;
   const canEdit = !!user && (user.role === "owner" || user.role === "admin");
   const isOwner = user?.role === "owner";
@@ -69,6 +71,8 @@ export default async function ContentRecordPage({ params, searchParams }: { para
     : sp.recording === "started" ? <Notice tone="good">Recording session started on script version {current?.version ?? "none"}.</Notice>
     : sp.recording === "ended" ? <Notice tone="info">Recording session ended. Link each take&apos;s file from Google Drive, then move the item to Raw footage uploaded.</Notice>
     : sp.studio ? <Notice tone={sp.delivery === "refused" ? "bad" : sp.delivery === "sent" ? "good" : "warn"}>{STUDIO_DONE[sp.studio] ?? "Saved."} {sp.delivery === "sent" ? "SAIF Studio received it." : sp.delivery === "refused" ? "SAIF Studio refused it; see the reason below." : "It will be sent to SAIF Studio as soon as it can be reached."}</Notice>
+    : sp.final === "approved" ? <Notice tone="good">Finished edit approved. It is tied to this exact file; you can now publish it.</Notice>
+    : sp.final === "withdrawn" ? <Notice tone="info">Finished edit approval withdrawn. Approved posts of it were withdrawn too.</Notice>
     : sp.footage === "linked" ? <Notice tone="good">Footage linked from Google Drive.</Notice>
     : null;
 
@@ -266,6 +270,8 @@ export default async function ContentRecordPage({ params, searchParams }: { para
 
           <StudioCard code={code} state={state} jobs={studio.jobs} renders={studio.renders} canEdit={canEdit} isOwner={user?.role === "owner"} configured={studioConfigured()} />
 
+          <FinalEditCard code={code} state={state} view={finals} posts={postList} canEdit={canEdit} isOwner={isOwner} uploads={uploads} />
+
           <Card>
             <CardHeader title={<span id="brief">Creative brief</span>} subtitle="What this piece is for. Edits are recorded in the audit log." />
             <form action={updateBrief} className="grid gap-3 md:grid-cols-3">
@@ -402,6 +408,78 @@ const JOB_STATUS: Record<string, [string, "good" | "bad" | "warn" | "info" | "ne
 };
 const SEND_STATES = new Set<ContentState>(["raw_footage_uploaded", "editing_queued", "edit_revisions_requested"]);
 const CLOSED = new Set(["approved", "rejected", "failed", "cancelled"]);
+
+const VERIFY: Record<string, [string, Tone]> = {
+  pending: ["Checking the file", "info"], verified: ["Checked", "good"], mismatch: ["File doesn't match; upload again", "bad"], missing: ["File missing; upload again", "bad"],
+};
+const POST_STATUS: Record<string, string> = {
+  awaiting_approval: "waiting for approval", approved: "approved", queued: "approved", uploading: "going out", processing: "going out",
+  published: "posted", failed: "failed", manual_required: "check the platform", cancelled: "cancelled",
+};
+const fmtSize = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${(n / 1024 ** 2).toFixed(1)} MB`;
+
+/** The finished edit you upload yourself (from any editor), its approval bound to the file's fingerprint, and its posts. */
+function FinalEditCard({ code, state, view, posts: list, canEdit, isOwner, uploads }: {
+  code: string; state: ContentState | null; view: FinalEditView; posts: PostRow[]; canEdit: boolean; isOwner: boolean; uploads: boolean;
+}) {
+  const latest = view.versions[0] ?? null;
+  const open = !state || idx(state) < idx("published");
+  const live = list.filter((p) => p.status !== "cancelled");
+  return (
+    <Card>
+      <CardHeader title={<span id="final-edit" className="scroll-mt-20">Finished edit and publishing</span>}
+        subtitle={view.approved ? `Approved: v${view.approved.version} (${view.approved.sha256.slice(0, 8)})` : latest ? `${view.versions.length} version${view.versions.length === 1 ? "" : "s"} uploaded, none approved` : "Upload the finished video, approve it, then publish it"}
+        info="The approval is tied to the file's SHA-256 fingerprint, checked by the server after upload. A new upload needs a new approval. Posts always send the approved file." />
+      {view.versions.length > 0 && (
+        <ul className="divide-y divide-line text-sm">
+          {view.versions.map((v) => {
+            const [label, tone] = VERIFY[v.verify ?? (v.sha256 ? "verified" : "pending")] ?? ["Unknown", "neutral" as Tone];
+            const isApproved = view.approved?.assetId === v.id;
+            return (
+              <li key={v.id} className="flex flex-wrap items-center gap-2 py-2">
+                <span className="font-medium">v{v.version}</span>
+                <span className="min-w-0 truncate text-xs text-muted">{v.fileName ?? "file"} · {fmtSize(v.bytes)} · {fmtDate(v.createdAt, true)}</span>
+                {isApproved ? <Badge tone="good">Approved</Badge> : <Badge tone={tone}>{label}</Badge>}
+                {v.sha256 && <span className="font-mono text-2xs text-faint" title={v.sha256}>{v.sha256.slice(0, 8)}</span>}
+                <span className="flex-1" />
+                <a href={`/api/media/footage/${v.id}`} className={buttonCls("ghost")}>Watch</a>
+                {isOwner && open && v.id === latest?.id && v.sha256 && !isApproved && (
+                  <form action={approveFinalEditAction}>
+                    <input type="hidden" name="code" value={code} /><input type="hidden" name="asset" value={v.id} /><input type="hidden" name="sha" value={v.sha256} />
+                    <button className={buttonCls("primary")} title="Approve exactly this file"><Check className="size-3.5" /> Approve this edit</button>
+                  </form>
+                )}
+                {isOwner && isApproved && open && (
+                  <form action={revokeFinalEditAction}><input type="hidden" name="code" value={code} /><button className={buttonCls("ghost")}>Withdraw approval</button></form>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {canEdit && open && (
+        uploads
+          ? <div className="mt-3"><FootageUpload code={code} takeName="finished edit" purpose="final_edit" label={latest ? "Upload a new version" : "Upload the finished edit"} /></div>
+          : <p className="mt-3 text-xs text-muted">Uploads aren&apos;t configured on this server.</p>
+      )}
+      {(view.approved || live.length > 0) && (
+        <div className="mt-4 space-y-2 border-t border-line pt-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-muted">Posts</span>
+            <span className="flex-1" />
+            {canEdit && view.approved && open && <Link href={`/publishing/new?code=${encodeURIComponent(code)}`} className={buttonCls("primary")}>Publish</Link>}
+          </div>
+          {live.length === 0 ? <p className="text-xs text-muted">No posts yet.</p> : (
+            <ul className="space-y-1 text-xs">{live.map((p) => (
+              <li key={p.id}><Link href={`/publishing#post-${p.id}`} className="text-ink hover:underline">{PLATFORM_LABEL[p.platform]} @{p.handle}</Link>
+                <span className="text-muted"> · {POST_STATUS[p.status] ?? p.status}{p.status === "published" ? ` ${fmtDate(p.publishedAt, true)}` : ""}</span></li>
+            ))}</ul>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 /** Editing with SAIF Studio: send a job, follow its progress, and decide on each exact render. */
 function StudioCard({ code, state, jobs, renders, canEdit, isOwner, configured }: {

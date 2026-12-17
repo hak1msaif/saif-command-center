@@ -34,7 +34,7 @@ export const NAV: NavGroup[] = [
     { href: "/calendar", label: "Content Calendar", icon: "calendar" },
     { href: "/content", label: "Published Content", icon: "library" },
     { href: "/compare", label: "Cross-Platform Comparisons", icon: "columns" },
-    { href: "/publishing", label: "Publishing Queue", icon: "send", soon: true },
+    { href: "/publishing", label: "Publishing Queue", icon: "send" },
   ] },
   { label: "Commercial", folded: true, items: [
     { href: "/commercial", label: "Funnel and Revenue", icon: "dollar", soon: true },
