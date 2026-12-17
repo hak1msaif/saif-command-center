@@ -13,6 +13,8 @@ import { KpiCard } from "../../../../components/kpi";
 import { SwitchableChart } from "../../../../components/charts/SwitchableChart";
 import { VideoTile } from "../../../../components/video";
 import { PlatformIcon } from "../../../../components/platform";
+import { Sparkline } from "../../../../components/charts/Sparkline";
+import { youtubeRetention } from "../../../../lib/data/retention";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 
@@ -33,7 +35,7 @@ async function gauge(accountId: string, metric: string) {
 const NOT_PROVIDED: Record<Platform, Array<[string, string]>> = {
   instagram: [["Retention curve", "Instagram has no Reels retention curve endpoint; average watch time and skip rate are the indicators."], ["Follows / profile visits per Reel", "Only reported for feed and carousel posts."], ["Account totals older than 30 days", "Instagram caps account-level history at 30 days (follower history 90)."]],
   tiktok: [["Reach", "Not in the TikTok Display API."], ["Watch time / retention", "Requires the TikTok Business (Accounts) API, which needs a Business account."], ["Saves", "Not in the Display API."], ["Follower demographics", "Business API only."]],
-  youtube: [["Traffic sources", "Available in YouTube Analytics but not collected by the current connector yet."], ["Thumbnail impressions & CTR", "Not collected by the current connector."], ["Audience retention curve", "Available per video in YouTube Analytics; not collected yet."], ["Shares (lifetime)", "The Data API has no share count; daily shares come from Analytics for recent videos only."]],
+  youtube: [["Traffic sources", "Available in YouTube Analytics but not collected by the current connector yet."], ["Thumbnail impressions & CTR", "Not collected by the current connector."], ["Shares (lifetime)", "The Data API has no share count; daily shares come from Analytics for recent videos only."]],
 };
 
 export default async function PlatformPage({ params, searchParams }: { params: Promise<{ platform: string }>; searchParams: SP }) {
@@ -147,6 +149,36 @@ export default async function PlatformPage({ params, searchParams }: { params: P
     ];
   }
 
+  let retention: React.ReactNode = null;
+  if (platform === "youtube") {
+    const r = await youtubeRetention(20);
+    const winLabel = { d7: "first 7 days", d28: "first 28 days", lifetime: "lifetime" } as const;
+    retention = (
+      <Card>
+        <CardHeader title="Audience retention" subtitle={`YouTube Analytics retention curves · ${fmtInt(r.withCurve)} of ${fmtInt(r.total)} videos collected so far · newest 20 shown`} />
+        {r.withCurve === 0 ? <EmptyState compact title="No curves collected yet">The worker asks YouTube for each video's curve every 6 hours (up to 60 per run), so the library fills in over about a day. Videos with very few views have no curve.</EmptyState> : (
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead><tr><th>Video</th><th className="r">Length</th><th>Curve</th><th className="r" title="Share of views still watching after about 3 seconds">After 3 s</th><th className="r">At 50%</th><th className="r">At end</th><th className="r" title="0 to 1 against YouTube videos of similar length; 0.5 is the median">Vs similar</th><th>Steepest drop</th></tr></thead>
+              <tbody>{r.rows.map((v) => (
+                <tr key={v.id}>
+                  <td className="max-w-[18rem] truncate">{v.permalink ? <a className="underline-offset-2 hover:underline" href={v.permalink} target="_blank" rel="noreferrer">{v.title ?? "Untitled"}</a> : v.title ?? "Untitled"}<div className="text-2xs text-faint">{fmtDate(v.publishedAt)}{v.curve ? ` · ${winLabel[v.curve.window]}` : ""}</div></td>
+                  <td className="r">{fmtDuration(v.durationS)}</td>
+                  <td className="w-28">{v.curve ? <Sparkline points={v.curve.points.map((p) => [p.ratio, p.watch * 100])} className="h-7 w-28" label="Retention curve" /> : <span className="text-2xs text-faint">{v.publishedAt && Date.now() - new Date(v.publishedAt).getTime() < 10 * 86_400_000 ? "After day 10" : "Not yet / too few views"}</span>}</td>
+                  <td className="r">{fmtPct(v.summary?.after3s)}</td>
+                  <td className="r">{fmtPct(v.summary?.at50)}</td>
+                  <td className="r">{fmtPct(v.summary?.atEnd)}</td>
+                  <td className="r">{v.summary?.relative == null ? "—" : v.summary.relative.toFixed(2)}</td>
+                  <td className="text-xs">{v.summary?.steepestDrop ? `${v.summary.steepestDrop.atSeconds != null ? fmtDuration(v.summary.steepestDrop.atSeconds) : `${Math.round(v.summary.steepestDrop.atRatio * 100)}%`} (−${v.summary.steepestDrop.points} pts)` : "—"}</td>
+                </tr>))}</tbody>
+            </table>
+          </div>
+        )}
+        <p className="mt-2 text-2xs text-faint">Percent of views still watching at that point of the video; over 100% means people rewatched. Curves are only stored once YouTube's 72-hour processing window has passed, so they don't change afterwards (lifetime is refreshed monthly).</p>
+      </Card>
+    );
+  }
+
   let ttKpis: React.ReactNode = null;
   if (platform === "tiktok") {
     const [likes, following, videos] = await Promise.all([gauge(acct.id, "account_likes_count"), gauge(acct.id, "account_following_count"), gauge(acct.id, "account_video_count")]);
@@ -191,6 +223,7 @@ export default async function PlatformPage({ params, searchParams }: { params: P
         <SwitchableChart options={charts} />
       </Card>
       {extra}
+      {retention}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader title="Top posts in period" action={<ButtonLink href={`/content${ctxQuery({ ...ctx, platform }, { sort: "views" })}`} variant="ghost">All</ButtonLink>} />

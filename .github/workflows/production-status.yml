@@ -237,9 +237,38 @@ jobs:
           \echo '   last MCP calls (detail)'
           SELECT a.created_at, c.client_name, left(a.detail::text, 300) AS detail FROM audit_log a LEFT JOIN mcp_grants g ON g.id::text = a.subject_id
           LEFT JOIN mcp_clients c ON c.client_id = g.client_id WHERE a.action='mcp_tool_called' ORDER BY a.created_at DESC LIMIT 25;
+          \echo '== video inventory (video intelligence, read-only)'
+          SELECT p.platform, p.media_kind, count(*) AS posts,
+                 count(*) FILTER (WHERE p.deleted_on_platform_at IS NULL) AS live,
+                 count(p.duration_ms) AS with_duration,
+                 round(sum(p.duration_ms) / 3600000.0, 1) AS hours_known,
+                 round((percentile_cont(0.5) WITHIN GROUP (ORDER BY p.duration_ms) / 1000.0)::numeric, 0) AS median_s,
+                 round((percentile_cont(0.9) WITHIN GROUP (ORDER BY p.duration_ms) / 1000.0)::numeric, 0) AS p90_s,
+                 count(p.video_url) AS with_video_url,
+                 count(*) FILTER (WHERE p.video_url_seen_at > now() - interval '24 hours') AS video_url_24h,
+                 min(p.published_at)::date AS first, max(p.published_at)::date AS last
+          FROM publications p GROUP BY 1, 2 ORDER BY 1, 2;
+          \echo '   posts per month (last 12 months, video kinds)'
+          SELECT to_char(date_trunc('month', published_at), 'YYYY-MM') AS month, platform, count(*) AS posts
+          FROM publications WHERE media_kind IN ('reel','video','short','long_form') AND published_at > now() - interval '12 months'
+          GROUP BY 1, 2 ORDER BY 1, 2;
+          \echo '   transcripts and own footage'
+          SELECT source, count(*) FROM transcripts GROUP BY 1;
+          SELECT kind, count(*) AS assets, count(*) FILTER (WHERE purged_at IS NULL) AS kept FROM creative_assets GROUP BY 1 ORDER BY 1;
+          \echo '   YouTube analytics rows stored'
+          SELECT o.metric_name, o.kind, count(*) AS rows, count(DISTINCT o.publication_id) AS videos, max(o.observed_at) AS latest
+          FROM metric_observations o WHERE o.platform = 'youtube' GROUP BY 1, 2 ORDER BY 1, 2;
+          \echo '   YouTube retention curves (youtube:retention job)'
+          SELECT o.breakdown->>'window' AS window, count(DISTINCT o.publication_id) AS videos, count(*) AS rows, max(o.observed_at) AS latest
+          FROM metric_observations o WHERE o.metric_name = 'yta_audienceWatchRatio' AND o.kind = 'distribution' GROUP BY 1 ORDER BY 1;
+          SELECT detail->>'window' AS window, count(*) AS no_curve_from_youtube FROM audit_log WHERE action = 'youtube_retention_empty' GROUP BY 1;
+          SELECT created_at, context->>'outcome' AS outcome, left((context->'result')::text, 260) AS result FROM system_logs
+          WHERE context->>'job' = 'youtube:retention' ORDER BY created_at DESC LIMIT 4;
           \echo '== backups'
           SQL
           ssh prod "ls -la /opt/saif/backups | tail -5" | tee -a status.txt
+          echo '== droplet resources' | tee -a status.txt
+          ssh prod "nproc; free -m; df -h / /opt/saif 2>/dev/null; cd /opt/saif && docker compose exec -T worker sh -c 'ffmpeg -version | head -1; ffprobe -version | head -1; command -v whisper || echo no-whisper; node -v'" 2>&1 | tee -a status.txt
       - name: Summary
         if: always()
         run: |
