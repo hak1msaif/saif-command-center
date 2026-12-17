@@ -168,7 +168,7 @@ export async function retentionCurves(db: pg.ClientBase | pg.Pool | pg.Client, p
 export interface CurveSummary {
   /** share of viewers still watching at 25 / 50 / 75 / 100 % of the length, in percent (can exceed 100 with rewatches) */
   at25: number | null; at50: number | null; at75: number | null; atEnd: number | null;
-  /** viewers still there after the first ~3 seconds (nearest point), percent */
+  /** viewers still there after about 3 seconds, percent; null when no curve point is within 1.5 s of 3 s (long videos) */
   after3s: number | null;
   /** steepest fall between neighbouring points: where (seconds into the video, if the length is known) and how much */
   steepestDrop: { atRatio: number; atSeconds: number | null; points: number } | null;
@@ -188,7 +188,9 @@ export function summarizeCurve(points: RetentionCurve["points"], durationS: numb
   const rel = points.map((p) => p.relative).filter((x): x is number => x !== null && Number.isFinite(x));
   return {
     at25: pct(0.25), at50: pct(0.5), at75: pct(0.75), atEnd: pct(1),
-    after3s: durationS && durationS > 3 ? pct(Math.min(1, 3 / durationS)) : null,
+    // Points are 1 % of the length apart, so "after 3 s" is only honest when a point lands within 1.5 s of 3 s
+    // (videos up to about 2.5 minutes); longer videos show null instead of a value from much later.
+    after3s: durationS && durationS > 3 && Math.abs(near(3 / durationS).ratio * durationS - 3) <= 1.5 ? pct(3 / durationS) : null,
     steepestDrop: drop,
     relative: rel.length ? Math.round((rel.reduce((s, x) => s + x, 0) / rel.length) * 100) / 100 : null,
   };

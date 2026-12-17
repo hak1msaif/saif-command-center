@@ -87,6 +87,7 @@ describe("YouTube retention curves", () => {
     expect(sum.relative).toBe(0.62);
     expect(sum.steepestDrop!.atSeconds).toBe(6);              // the cliff at 10% of a 60 s video
     expect(sum.after3s).toBeCloseTo(95, 0);
+    expect(summarizeCurve(life.points, 1061).after3s).toBeNull();   // nearest point is 10.6 s in
 
     const perf = await videoPerformance(db, "old");
     expect(perf.retention).toMatchObject({ windows: expect.arrayContaining([expect.objectContaining({ window: "lifetime" })]) });
