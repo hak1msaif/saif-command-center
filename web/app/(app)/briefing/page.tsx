@@ -8,10 +8,18 @@ import { PLATFORM_LABEL, ago, fmtDate, fmtInt, fmtNum, fmtSigned } from "../../.
 import { Badge, ButtonLink, Card, CardHeader, EmptyState, PageHeader } from "../../../components/ui";
 import { VideoTile } from "../../../components/video";
 import { PlatformIcon } from "../../../components/platform";
+import { CycleCard } from "../../../components/cycle";
+import { latestCycle } from "../../../lib/data/cycle";
+import { currentUser } from "../../../lib/session";
 
 export const metadata = { title: "Daily Briefing" };
 
-export default async function Briefing() {
+const FLASH: Record<string, string> = { started: "Today's cycle started. Grok's research comes first; refresh this page to follow each step.", stopped: "Today's cycle stopped. Tasks already queued keep their own status in the AI War Room.", saved: "Schedule saved." };
+
+export default async function Briefing({ searchParams }: { searchParams: Promise<{ cycle?: string; error?: string }> }) {
+  const sp = await searchParams;
+  const [user, cycleData] = await Promise.all([currentUser(), latestCycle()]);
+  const flash = sp.error ? { tone: "bad" as const, text: sp.error } : sp.cycle && FLASH[sp.cycle] ? { tone: "good" as const, text: FLASH[sp.cycle]! } : null;
   const since = new Date(Date.now() - 24 * 3_600_000);
   const [accounts, conns, fresh, gainers, dq] = await Promise.all([
     ownedAccounts(), accountConnections(),
@@ -41,6 +49,7 @@ export default async function Briefing() {
   return (
     <div className="space-y-4">
       <PageHeader title="Daily Briefing" subtitle={`${today} · what changed in the last 24 hours`} />
+      <CycleCard today={cycleData.today} settings={cycleData.settings} cycle={cycleData.cycle} isOwner={user?.role === "owner"} flash={flash} />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {accounts.map((a) => (
           <Card key={a.id}>
