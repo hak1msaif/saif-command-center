@@ -140,7 +140,8 @@ const planSchema = z.object({
     why: z.string().trim().min(3).max(1000),
     evidence: z.string().trim().max(1500),
   })).min(1).max(MAX_BRIEFS),
-  notes_for_owner: z.string().trim().max(2000),
+  // 4,000 leaves room: the first plan was refused for a long note. The schema text asks for far less.
+  notes_for_owner: z.string().trim().max(4000),
 });
 export type DailyPlan = z.infer<typeof planSchema>;
 const PLAN_JSON_SCHEMA = {
@@ -154,7 +155,7 @@ const PLAN_JSON_SCHEMA = {
         angle: s("The idea and the hook direction in a few sentences"), why: s("Why this, today"),
         evidence: s("Numbers from the packet with their dates, or research sources. Empty if none; never invent numbers."),
       } } },
-    notes_for_owner: s("Assumptions, gaps in the data, anything Hakim should know"),
+    notes_for_owner: s("Assumptions, gaps in the data, anything Hakim should know. Short: at most about 1,000 characters."),
   },
 };
 
