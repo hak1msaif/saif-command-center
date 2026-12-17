@@ -527,9 +527,12 @@ export async function runPublishing(pool: pg.Pool, deps: PublishDeps, now = new 
       if ("hold" in p) { await hold(c, j.id, p.hold, 15, now); return { held: true }; }
       const video = deps.video({ storage_uri: j.storage_uri, bytes: Number(j.asset_bytes ?? 0), mime_type: j.mime_type ?? "video/mp4" });
       if (!video) { await hold(c, j.id, "The finished edit isn't in our storage, so it can't be sent to the platform. Upload it here.", 60, now); return { held: true }; }
-      const attemptNo = Number(j.attempts) + 1;
+      // `attempts` counts tries since the last approval (it drives the back-off and resets on edit); the attempt log keeps
+      // every try the job ever made, so its number continues from the log, not from `attempts`.
+      const tries = Number(j.attempts) + 1;
+      const attemptNo = (await c.query("SELECT coalesce(max(attempt_no), 0) + 1 AS n FROM publish_attempts WHERE publish_job_id = $1", [j.id])).rows[0].n as number;
       // The guard checks the approval (and the pause) again on this change.
-      await c.query("UPDATE publish_jobs SET status = 'uploading', attempts = $2, step_started_at = $3, hold_reason = NULL, next_attempt_at = NULL WHERE id = $1", [j.id, attemptNo, now]);
+      await c.query("UPDATE publish_jobs SET status = 'uploading', attempts = $2, step_started_at = $3, hold_reason = NULL, next_attempt_at = NULL WHERE id = $1", [j.id, tries, now]);
       await c.query("INSERT INTO publish_attempts (publish_job_id, attempt_no, request_summary) VALUES ($1, $2, $3)",
         [j.id, attemptNo, JSON.stringify({ platform: j.platform, account: j.handle, asset_sha256: j.asset_sha, job_hash: j.job_hash, bytes: video.size })]);
       return { job: j, publisher: p.publisher, video, attemptNo };
