@@ -61,7 +61,7 @@ export default async function ComposePage({ searchParams }: { searchParams: SP }
               {accounts.map((a) => (
                 <li key={a.id} className="flex flex-wrap items-center gap-3 py-2.5">
                   <PlatformIcon platform={a.platform} />
-                  <span className="text-sm font-medium">{PLATFORM_LABEL[a.platform]} @{a.handle}</span>
+                  <span className="text-sm font-medium">{PLATFORM_LABEL[a.platform]} @{a.handle.replace(/^@/, "")}</span>
                   {a.canPost ? <Badge tone="good">Can post</Badge> : <Badge tone="warn">{a.why}</Badge>}
                   <span className="flex-1" />
                   {a.canPost
@@ -89,7 +89,7 @@ export default async function ComposePage({ searchParams }: { searchParams: SP }
     <div className="space-y-4">
       <PageHeader title={title} subtitle={subtitle} crumbs={crumbs} />
       {sp.error && <Notice tone="warn">{sp.error}</Notice>}
-      {!account.canPost && <Notice tone="warn">{PLATFORM_LABEL[platform]} @{account.handle} can&apos;t post right now: {account.why}. You can still write the post; it waits until that is fixed.</Notice>}
+      {!account.canPost && <Notice tone="warn">{PLATFORM_LABEL[platform]} @{account.handle.replace(/^@/, "")} can&apos;t post right now: {account.why}. You can still write the post; it waits until that is fixed.</Notice>}
       {platform === "youtube" && <Notice tone="info">YouTube uploads wait for Google&apos;s API audit. Until then this post is held in the queue, so it isn&apos;t locked private for good.</Notice>}
       {!editing && ctx.finalEdit && !ctx.finalEdit.inStorage && <Notice tone="warn">This finished edit isn&apos;t in storage yet, so it can&apos;t be sent. Upload it on the video&apos;s page.</Notice>}
 
@@ -97,7 +97,7 @@ export default async function ComposePage({ searchParams }: { searchParams: SP }
         {editing ? <input type="hidden" name="id" value={editing.id} /> : <><input type="hidden" name="code" value={ctx.code} /><input type="hidden" name="account" value={account.id} /></>}
         <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><PlatformIcon platform={platform} /> {PLATFORM_LABEL[platform]} @{account.handle}</span>} subtitle={`Sends ${assetLine}`} />
+            <CardHeader title={<span className="flex items-center gap-2"><PlatformIcon platform={platform} /> {PLATFORM_LABEL[platform]} @{account.handle.replace(/^@/, "")}</span>} subtitle={`Sends ${assetLine}`} />
             <div className="space-y-4">
               {platform === "youtube" && (
                 <Field label="Title" hint="Up to 100 characters. YouTube doesn't allow < or >.">

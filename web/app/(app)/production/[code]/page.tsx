@@ -472,7 +472,7 @@ function FinalEditCard({ code, state, view, posts: list, canEdit, isOwner, uploa
           </div>
           {live.length === 0 ? <p className="text-xs text-muted">No posts yet.</p> : (
             <ul className="space-y-1 text-xs">{live.map((p) => (
-              <li key={p.id}><Link href={`/publishing#post-${p.id}`} className="text-ink hover:underline">{PLATFORM_LABEL[p.platform]} @{p.handle}</Link>
+              <li key={p.id}><Link href={`/publishing#post-${p.id}`} className="text-ink hover:underline">{PLATFORM_LABEL[p.platform]} @{p.handle.replace(/^@/, "")}</Link>
                 <span className="text-muted"> · {POST_STATUS[p.status] ?? p.status}{p.status === "published" ? ` ${fmtDate(p.publishedAt, true)}` : ""}</span></li>
             ))}</ul>
           )}
