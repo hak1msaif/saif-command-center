@@ -1,0 +1,27 @@
+# Manual, read-only: what Meta's API says about Trial Reel status and video file access for @hak1msaif. Publishes nothing.
+name: Instagram trial probe
+on:
+  workflow_dispatch:
+    inputs:
+      media:
+        description: "Newest media to read (max 1500)"
+        default: "1500"
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Probe
+        env:
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          INSTAGRAM_USER_ID: "17841404198468552"
+        run: |
+          set -o pipefail
+          npx -y tsx scripts/instagram-trial-probe.ts "${{ inputs.media }}" | tee out.txt
+          { echo '## Instagram trial probe'; echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
