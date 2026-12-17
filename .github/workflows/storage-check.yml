@@ -1,0 +1,35 @@
+# Checks the footage bucket with the real key (writes, reads and deletes test files under checks/) and checks browser uploads are allowed
+# (CORS). Runs on demand, or when .github/storage-check/run.json changes. Nothing touches the app or database.
+name: Storage check
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Also try to set CORS through the API (needs a full-access key)"
+        type: boolean
+        default: false
+  push:
+    paths: [".github/storage-check/run.json"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check bucket
+        env:
+          SPACES_KEY: ${{ secrets.SPACES_KEY }}
+          SPACES_SECRET: ${{ secrets.SPACES_SECRET }}
+          SPACES_BUCKET: ${{ vars.SPACES_BUCKET }}
+          SPACES_REGION: ${{ vars.SPACES_REGION }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          set -o pipefail
+          { echo '## Storage check'; echo '```json'; npx tsx scripts/storage-setup.ts $([ "$APPLY" = "true" ] && echo --apply); echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -55,6 +55,9 @@ jobs:
           STUDIO_OUTBOUND_SECRET: ${{ secrets.STUDIO_OUTBOUND_SECRET }}
           STUDIO_INBOUND_SECRET: ${{ secrets.STUDIO_INBOUND_SECRET }}
           STUDIO_INBOUND_SECRET_PREVIOUS: ${{ secrets.STUDIO_INBOUND_SECRET_PREVIOUS }}
+          # Footage bucket (DigitalOcean Spaces, private). Uploads stay off while SPACES_KEY is empty.
+          SPACES_KEY: ${{ secrets.SPACES_KEY }}
+          SPACES_SECRET: ${{ secrets.SPACES_SECRET }}
         run: |
           umask 077
           {
@@ -64,7 +67,8 @@ jobs:
             echo "INSTAGRAM_REDIRECT_URI=https://app.closingsaif.com/api/auth/instagram/callback"
             for k in META_APP_SECRET INSTAGRAM_ACCESS_TOKEN TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET \
                      GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET OPENAI_API_KEY ANTHROPIC_API_KEY XAI_API_KEY \
-                     STUDIO_BASE_URL STUDIO_OUTBOUND_SECRET STUDIO_INBOUND_SECRET STUDIO_INBOUND_SECRET_PREVIOUS; do
+                     STUDIO_BASE_URL STUDIO_OUTBOUND_SECRET STUDIO_INBOUND_SECRET STUDIO_INBOUND_SECRET_PREVIOUS \
+                     SPACES_KEY SPACES_SECRET; do
               printf '%s=%s\n' "$k" "${!k}"
             done
           } > app.env

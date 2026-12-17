@@ -12,6 +12,8 @@ import { Badge, Card, CardHeader, Notice, PageHeader, buttonCls, cx } from "../.
 import { Field, PriorityBadge, StateBadge, areaCls, inputCls, isOverdue } from "../../../../components/production";
 import { addComment, addTake, decideScript, endRecording, linkTakeFootage, moveContent, resolveComment, setPreferredTake, startRecording, updateBrief } from "../actions";
 import { driveViewUrl } from "../../../../lib/drive";
+import { storageConfigured } from "../../../../lib/storage";
+import { FootageUpload } from "../../../../components/FootageUpload";
 import { studioConfigured, studioForContent, type StudioJobView, type StudioRenderView } from "../../../../lib/data/studio";
 import { approveStudioRender, cancelStudio, requestStudioChanges, revokeStudioApproval, sendToStudio } from "../actions";
 import { TEMPLATES } from "../../../../../src/studio/jobs";
@@ -37,6 +39,7 @@ export default async function ContentRecordPage({ params, searchParams }: { para
   const state = mc.state as ContentState | null;
   // Footage links can change only until editing starts.
   const linkOpen = !state || idx(state) <= idx("raw_footage_uploaded");
+  const uploads = storageConfigured();
   const workflow = mc.workflow as Workflow;
   const current = scripts.find((s) => s.id === mc.current_script_id) ?? null;
   const currentApproved = !!current && current.decision === "approved";
@@ -210,7 +213,9 @@ export default async function ContentRecordPage({ params, searchParams }: { para
 
           <Card>
             <CardHeader title={<span id="recording">Recording</span>} subtitle={`${sessions.length} session${sessions.length === 1 ? "" : "s"} · ${takes.length} take${takes.length === 1 ? "" : "s"}`} />
-            <Notice tone="info">Footage stays in the shared Google Drive folder; nothing is uploaded here. Paste each take&apos;s Drive file link. Links are stored as given and aren&apos;t checked yet: SAIF Studio confirms the file when it reads it. Once a take has a link, the item can move to Raw footage uploaded.</Notice>
+            {uploads
+              ? <Notice tone="info">Upload each take&apos;s file here, from your phone or computer (MOV, MP4, M4V, M4A, WAV, JPG or PNG, up to 50 GB). It goes straight to the private footage bucket; if the connection drops, pick the same file again and it carries on. The server then reads the stored copy back to check it. You can still paste a Google Drive link instead. Once a take has a file, the item can move to Raw footage uploaded.</Notice>
+              : <Notice tone="info">Footage stays in the shared Google Drive folder; nothing is uploaded here. Paste each take&apos;s Drive file link. Links are stored as given and aren&apos;t checked yet: SAIF Studio confirms the file when it reads it. Once a take has a link, the item can move to Raw footage uploaded.</Notice>}
             <div className="mt-3 flex flex-wrap gap-2">
               {canEdit && state && RECORDING.has(state) && !openSession && (
                 <form action={startRecording} className="flex flex-wrap items-end gap-2">
@@ -238,7 +243,7 @@ export default async function ContentRecordPage({ params, searchParams }: { para
                 <tbody>{takes.map((t) => (
                   <tr key={t.id}>
                     <td className="font-medium text-ink">{t.name}</td><td>{t.kind === "broll" ? "B-roll" : t.kind}</td>
-                    <td><TakeFile t={t} code={code} canEdit={canEdit && linkOpen} /></td><td className="max-w-64 truncate">{t.notes ?? ""}</td>
+                    <td><TakeFile t={t} code={code} canEdit={canEdit && linkOpen} canUpload={canEdit && linkOpen && uploads} /></td><td className="max-w-64 truncate">{t.notes ?? ""}</td>
                     <td>{canEdit ? (
                       <form action={setPreferredTake}><input type="hidden" name="code" value={code} /><input type="hidden" name="id" value={t.id} /><input type="hidden" name="on" value={t.preferred ? "0" : "1"} />
                         <button className={cx("inline-flex items-center gap-1", t.preferred ? "text-warn" : "text-faint hover:text-muted")} aria-pressed={t.preferred}><Star className={cx("size-3.5", t.preferred && "fill-current")} />{t.preferred ? "Preferred" : "Mark"}</button>
@@ -348,9 +353,10 @@ function CommentRow({ c, code, canEdit }: { c: { id: string; body: string; who: 
 
 type TakeRow = { id: string; name: string; assetId: string | null; storageUri: string | null; sha256: string | null; assetVersion: number | null };
 
-/** A take's footage: its Drive link (and whether it was checked), or a box to paste one. */
-function TakeFile({ t, code, canEdit }: { t: TakeRow; code: string; canEdit: boolean }) {
+/** A take's footage: its uploaded file or Drive link (and whether it was checked), or a way to add one. */
+function TakeFile({ t, code, canEdit, canUpload }: { t: TakeRow; code: string; canEdit: boolean; canUpload: boolean }) {
   const url = driveViewUrl(t.storageUri);
+  const stored = !!t.storageUri?.startsWith("s3://");
   const form = (label: string) => (
     <form action={linkTakeFootage} className="flex items-center gap-1">
       <input type="hidden" name="code" value={code} /><input type="hidden" name="id" value={t.id} />
@@ -358,14 +364,28 @@ function TakeFile({ t, code, canEdit }: { t: TakeRow; code: string; canEdit: boo
       <button className={buttonCls("secondary")}>{label}</button>
     </form>
   );
-  if (!t.assetId) return canEdit ? form("Attach") : <span className="text-faint">No file yet</span>;
+  if (!t.assetId) {
+    if (!canEdit) return <span className="text-faint">No file yet</span>;
+    if (!canUpload) return form("Attach");
+    return (
+      <div className="flex flex-col gap-1">
+        <FootageUpload code={code} takeId={t.id} takeName={t.name} />
+        <details><summary className="cursor-pointer text-faint hover:text-muted">Or link from Google Drive</summary><div className="mt-1">{form("Attach")}</div></details>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-1">
       <span className="flex flex-wrap items-center gap-1.5">
-        {url ? <a href={url} target="_blank" rel="noreferrer noopener" className="text-accent hover:underline">Drive file</a> : <span>Stored file</span>}
+        {stored ? <a href={`/api/media/footage/${t.assetId}`} className="text-accent hover:underline">Download file</a>
+          : url ? <a href={url} target="_blank" rel="noreferrer noopener" className="text-accent hover:underline">Drive file</a> : <span>Stored file</span>}
         {t.sha256 ? <Badge tone="good">Checked</Badge> : <Badge tone="neutral">Not checked yet</Badge>}
       </span>
-      {canEdit && <details><summary className="cursor-pointer text-faint hover:text-muted">Change link</summary><div className="mt-1">{form("Replace")}</div></details>}
+      {canEdit && (
+        <details><summary className="cursor-pointer text-faint hover:text-muted">Replace file</summary>
+          <div className="mt-1 flex flex-col gap-1">{canUpload && <FootageUpload code={code} takeId={t.id} takeName={t.name} label="Upload a new file" />}{form("Replace link")}</div>
+        </details>
+      )}
     </div>
   );
 }

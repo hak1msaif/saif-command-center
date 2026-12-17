@@ -140,7 +140,9 @@ describe("content lifecycle", () => {
   });
 
   it("rolls back cleanly and re-applies", async () => {
-    const down = await readFile(new URL("../../db/rollback/0007_content_lifecycle.down.sql", import.meta.url), "utf8");
+    // Footage uploads (0016) point at takes, so they roll back first, as they would on a real rollback.
+    const down = await readFile(new URL("../../db/rollback/0016_media_uploads.down.sql", import.meta.url), "utf8")
+      + await readFile(new URL("../../db/rollback/0007_content_lifecycle.down.sql", import.meta.url), "utf8");
     const c = new pg.Client({ connectionString: TEST_DB });
     await c.connect();
     try {
@@ -149,6 +151,6 @@ describe("content lifecycle", () => {
       await c.query("COMMIT");
       expect((await c.query("SELECT to_regclass('public.content_transitions') AS t")).rows[0].t).toBeNull();
     } finally { await c.end(); }
-    expect(await migrate(TEST_DB)).toEqual(["0007_content_lifecycle"]);
+    expect(await migrate(TEST_DB)).toEqual(["0007_content_lifecycle", "0016_media_uploads"]);
   });
 });
