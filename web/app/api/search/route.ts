@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { currentUser } from "../../../lib/session";
 import { db } from "../../../lib/db";
-import { NAV } from "../../../components/shell/nav";
+import { NAV_PAGES } from "../../../components/shell/nav";
 import { PLATFORM_LABEL, fmtDate } from "../../../lib/format";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   const q = (new URL(req.url).searchParams.get("q") ?? "").trim().slice(0, 100);
   if (!q) return NextResponse.json({ hits: [] });
   const lower = q.toLowerCase();
-  const pages = NAV.flatMap((g) => g.items).filter((i) => !i.soon && i.label.toLowerCase().includes(lower)).slice(0, 4)
+  const pages = NAV_PAGES.filter((i) => !i.soon && i.label.toLowerCase().includes(lower)).slice(0, 4)
     .map((i) => ({ kind: "page", href: i.href, label: i.label, sub: "Page" }));
   const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
   const posts = (await db().query(
