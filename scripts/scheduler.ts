@@ -38,6 +38,7 @@ import { runDailyCycle } from "../src/cycle/daily.ts";
 import { platformDeps } from "../src/publishing/deps.ts";
 import { runPublishing } from "../src/publishing/queue.ts";
 import { runMatching } from "../src/matching/job.ts";
+import { runNotifications } from "../src/notify/center.ts";
 import { agentHousekeeping, hasAgentWork, readyProviders, runAgentTasks } from "../src/agents/runner.ts";
 import { AnthropicProvider } from "../src/agents/providers/anthropic.ts";
 import { OpenAICompatibleProvider } from "../src/agents/providers/openai.ts";
@@ -155,6 +156,9 @@ const JOBS: Job[] = [
   // Creative matching: thumbnail fingerprints + Instagram durations (ffmpeg, free) and candidate pairs for the owner to
   // review. Never links anything by itself.
   { name: "matching", everyMin: 60, lockId: 8101, run: (db, now) => runMatching(db, { now }) },
+  // Alerts: rules over data already stored (failed/silent syncs, AI spend vs cap, breakouts, failed posts, hold released,
+  // credits expiring, approvals waiting), pushed to the owner's own devices after quiet hours; daily digest.
+  { name: "notify", everyMin: 5, lockId: 8201, run: (db, now) => runNotifications(db, now) },
   { name: "quality", everyMin: 60, lockId: 7401, run: (db, now) => detectDataQuality(db, now) },
   // SAIF Studio: resend calls that didn't go through (bounded batch, 15 s timeout each), and poll open jobs in case a webhook
   // was missed. Skipped until Studio is configured.

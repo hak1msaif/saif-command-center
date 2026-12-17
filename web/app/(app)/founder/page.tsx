@@ -86,7 +86,7 @@ export default async function FounderPage() {
         ))}
       </Link>
 
-      <Link href="/agents" className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-line bg-card px-3 py-2.5 text-xs transition-colors hover:border-line-2" aria-label="AI spend: open the War Room">
+      <Link href="/costs" className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-line bg-card px-3 py-2.5 text-xs transition-colors hover:border-line-2" aria-label="AI spend: open Costs">
         <span className="font-medium text-ink">AI spend</span>
         <span className="text-muted">Today <span className="num font-semibold text-ink">{`$${cost.today.toFixed(2)}`}</span></span>
         <span className="text-muted">This month <span className="num font-semibold text-ink">{`$${cost.month.toFixed(2)}`}</span></span>

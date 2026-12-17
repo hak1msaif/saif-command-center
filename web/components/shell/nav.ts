@@ -13,6 +13,7 @@ export const NAV: NavGroup[] = [
     { href: "/decisions", label: "Decision Center", icon: "gavel" },
     { href: "/", label: "Executive Overview", icon: "gauge" },
     { href: "/briefing", label: "Daily Briefing", icon: "sunrise" },
+    { href: "/alerts", label: "Alerts", icon: "bell", min: "admin" },
   ] },
   { label: "Production", href: "/production", icon: "clapper", items: [
     { href: "/production", label: "Production board", icon: "clapper" },
@@ -45,6 +46,7 @@ export const NAV: NavGroup[] = [
     { href: "/integrations", label: "Integrations", icon: "plug", min: "admin" },
     { href: "/data-quality", label: "Data Quality", icon: "shield" },
     { href: "/reports", label: "Reports", icon: "file" },
+    { href: "/costs", label: "Costs", icon: "dollar", min: "admin" },
     { href: "/audit", label: "Audit Log", icon: "history", min: "owner" },
   ] },
 ];
