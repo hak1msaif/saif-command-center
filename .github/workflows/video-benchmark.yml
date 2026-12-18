@@ -1,0 +1,43 @@
+# Video intelligence benchmark (paid, small): N Reels described by Claude Haiku 5.5 and Opus 5.5, hard dollar cap
+# (at most $3). Manual only. Report JSON is attached to the run as an artifact.
+name: Video benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: 'Reels to analyse (2-30)'
+        default: '20'
+      cap:
+        description: 'Hard spending cap in USD (max 3)'
+        default: '1.5'
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 40
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+      SAMPLE: ${{ inputs.sample }}
+      CAP: ${{ inputs.cap }}
+    steps:
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_deploy\n' "$HOST" > ~/.ssh/config
+      - name: Run
+        run: |
+          set -o pipefail
+          [[ "$SAMPLE" =~ ^[0-9]+$ ]] || { echo "sample must be a number"; exit 1; }
+          [[ "$CAP" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "cap must be a number"; exit 1; }
+          ssh prod "cd /opt/saif && docker compose exec -T worker npx tsx scripts/video-benchmark.ts $SAMPLE $CAP" > report.json
+          python3 -c "import json;r=json.load(open('report.json'));print(json.dumps({k:r[k] for k in ('sample','stoppedAtCap','totals','projectionLibraryUsd','agreement')},indent=1))" | tee summary.txt
+          { echo '## Video benchmark'; echo '```'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: video-benchmark-report
+          path: report.json
